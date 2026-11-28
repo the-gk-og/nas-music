@@ -6,6 +6,7 @@
 //   androidx.wear.compose (material, foundation, navigation)  - Apache-2.0
 //   androidx.wear.tiles, androidx.wear.protolayout             - Apache-2.0
 //   androidx.wear.watchface complications-data-source          - Apache-2.0
+//   androidx.wear:wear (AmbientLifecycleObserver), androidx.wear:wear-ongoing - Apache-2.0
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -17,6 +18,8 @@ val wearCompose = "1.5.0"
 val wearTiles = "1.5.0"
 val protolayout = "1.3.0"
 val complications = "1.2.1"
+val wearCore = "1.3.0"
+val wearOngoing = "1.0.0"
 
 kotlin {
     jvmToolchain(21)
@@ -125,6 +128,9 @@ dependencies {
     implementation("androidx.wear.protolayout:protolayout-material:$protolayout")
     implementation("androidx.wear.protolayout:protolayout-expression:$protolayout")
     implementation("androidx.wear.watchface:watchface-complications-data-source-ktx:$complications")
+    // Always-on now playing (ambient mode) and the watch-face icon while music plays elsewhere.
+    implementation("androidx.wear:wear:$wearCore")
+    implementation("androidx.wear:wear-ongoing:$wearOngoing")
 
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)

@@ -1,5 +1,6 @@
 package org.homebeat.wear.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -117,6 +119,31 @@ fun Art(albumId: String?, modifier: Modifier = Modifier, size: Int = 96) {
             )
         }
     }
+}
+
+/**
+ * The album cover filling the round screen, darkened towards the centre and edges so white text and
+ * buttons stay readable on any cover. Draws nothing without an album.
+ */
+@Composable
+fun CoverBackground(albumId: String?, dim: Float = 0.55f) {
+    if (albumId.isNullOrBlank()) return
+    AsyncImage(
+        model = WearMediaItems.artUrl(albumId, 384),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+    )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    0f to Color.Black.copy(alpha = dim),
+                    1f to Color.Black.copy(alpha = (dim + 0.3f).coerceAtMost(0.95f)),
+                ),
+            ),
+    )
 }
 
 fun formatTime(ms: Long): String {

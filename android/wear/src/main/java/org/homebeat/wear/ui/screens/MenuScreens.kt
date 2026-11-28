@@ -27,6 +27,7 @@ import androidx.wear.compose.material.ToggleChip
 import org.homebeat.app.net.Route
 import org.homebeat.wear.WearContainer
 import org.homebeat.wear.WearPrefs
+import org.homebeat.wear.nowplaying.FollowPlaybackService
 import org.homebeat.wear.offline.OfflineSyncWorker
 import org.homebeat.wear.sleep.SleepWatchService
 import org.homebeat.wear.sleep.label
@@ -138,6 +139,20 @@ fun SettingsScreen(c: WearContainer) {
             NavChip("Quality", "Opus ${prefs.opusKbps} kbps · tap to change") {
                 c.settings.update { it.copy(opusKbps = next(WearPrefs.KBPS_CHOICES, it.opusKbps)) }
             }
+        }
+        header("Now playing")
+        item {
+            ToggleChip(
+                checked = prefs.autoOpen,
+                onCheckedChange = { v ->
+                    c.settings.update { it.copy(autoOpen = v) }
+                    if (v) FollowPlaybackService.start(c.context)
+                },
+                label = { Text("Open when music starts") },
+                secondaryLabel = { Text("On your phone, web or speakers. Uses some battery") },
+                toggleControl = { Switch(checked = prefs.autoOpen) },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
         header("Sleep detection")
         item {

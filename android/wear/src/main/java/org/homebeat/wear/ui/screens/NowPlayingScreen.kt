@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -44,30 +45,29 @@ import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
-import kotlinx.coroutines.delay
 import org.homebeat.wear.WearContainer
-import org.homebeat.wear.nowplaying.rememberLyricLine
+import org.homebeat.wear.nowplaying.WearLyrics
+import org.homebeat.wear.nowplaying.rememberLyrics
+import org.homebeat.wear.nowplaying.rememberPositionMs
 import org.homebeat.wear.sleep.SleepStatus
 import org.homebeat.wear.sleep.label
 import org.homebeat.wear.sleep.rememberSleepControls
-import org.homebeat.wear.ui.Art
+import org.homebeat.wear.ui.CoverBackground
 
 /**
  * Now playing, here or on another device (then the watch is a Connect remote): cover, title, where
- * it plays, the lyric line being sung (synced lyrics only), a progress ring around the edge,
- * prev / play-pause / next, and volume on the crown/bezel.
+ * it plays, the lyric line being sung (synced lyrics only; tap it for the full lyrics), a progress ring
+ * around the edge, prev / play-pause / next, and volume on the crown/bezel. The cover fills the background.
  */
 @Composable
-fun NowPlayingScreen(c: WearContainer, openQueue: () -> Unit, openDevices: () -> Unit) {
+fun NowPlayingScreen(c: WearContainer, openQueue: () -> Unit, openDevices: () -> Unit, openLyrics: () -> Unit) {
     val ui by c.player.ui.collectAsState()
     val connected by c.connect.connected.collectAsState()
     val sleep by c.sleep.status.collectAsState()
     val sleepControls = rememberSleepControls(c)
-    val lyricLine = rememberLyricLine(c.api, ui.track?.id, ui.positionMs)
-    LaunchedEffect(Unit) {
-        c.player.connectLocal()
-        while (true) { c.player.refreshLocal(); delay(1_000) }
-    }
+    val positionMs = rememberPositionMs(c, tickMs = 500)
+    val lyrics = rememberLyrics(c.api, ui.track?.id).lyrics
+    val lyricLine = WearLyrics.lineAt(lyrics, positionMs)
     val focus = remember { FocusRequester() }
     val rotaryAcc = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -87,7 +87,9 @@ fun NowPlayingScreen(c: WearContainer, openQueue: () -> Unit, openDevices: () ->
                 .focusable(),
             contentAlignment = Alignment.Center,
         ) {
-            val progress = if (ui.durationMs > 0) (ui.positionMs.toFloat() / ui.durationMs).coerceIn(0f, 1f) else 0f
+            // Cover art fills the screen behind the controls, darkened so text stays readable.
+            CoverBackground(ui.track?.albumId)
+            val progress = if (ui.durationMs > 0) (positionMs.toFloat() / ui.durationMs).coerceIn(0f, 1f) else 0f
             CircularProgressIndicator(
                 progress = progress,
                 modifier = Modifier.fillMaxSize().padding(2.dp),
@@ -100,9 +102,7 @@ fun NowPlayingScreen(c: WearContainer, openQueue: () -> Unit, openDevices: () ->
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier.padding(horizontal = 22.dp),
             ) {
-                Spacer(Modifier.height(14.dp))
-                Art(ui.track?.albumId, Modifier.size(40.dp))
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(18.dp))
                 Text(
                     ui.track?.title ?: "Nothing playing",
                     style = MaterialTheme.typography.title3,
@@ -124,6 +124,7 @@ fun NowPlayingScreen(c: WearContainer, openQueue: () -> Unit, openDevices: () ->
                         style = MaterialTheme.typography.caption2,
                         color = MaterialTheme.colors.primary,
                         maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                        modifier = Modifier.clickable(onClick = openLyrics),
                     )
                     Spacer(Modifier.height(2.dp))
                 } else {
@@ -140,9 +141,10 @@ fun NowPlayingScreen(c: WearContainer, openQueue: () -> Unit, openDevices: () ->
                     Small(Icons.Filled.SkipNext, "Next") { c.player.next() }
                 }
                 Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (lyrics != null) 2.dp else 4.dp)) {
                     Tiny(Icons.AutoMirrored.Filled.VolumeDown, "Volume down") { c.player.volumeBy(-1) }
                     Tiny(Icons.AutoMirrored.Filled.QueueMusic, "Queue", onClick = openQueue)
+                    if (lyrics != null) Tiny(Icons.Filled.Lyrics, "Lyrics", onClick = openLyrics)
                     Tiny(Icons.Filled.Speaker, "Play on…", onClick = openDevices)
                     Tiny(Icons.AutoMirrored.Filled.VolumeUp, "Volume up") { c.player.volumeBy(1) }
                 }

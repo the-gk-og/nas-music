@@ -51,6 +51,26 @@ CI attaches `homebeat-wear-v0.1.<n>.apk` (release, R8-shrunk) to each Android re
   - It runs as a "health" foreground service with a wake lock, only while armed: it stops after pausing, after
     20 min with nothing playing, after 8 h, or from its notification.
 - **Complication**: SHORT_TEXT / LONG_TEXT with the current title. Tapping it opens now playing.
+- **Now playing look**: the album cover fills the round screen (darkened) behind the controls.
+- **Lyrics**: tap the lyric line on Now Playing, or the lyrics button, for the full lyrics. Synced lyrics
+  highlight the line being sung and keep it centred (it stops following for 4 s after you scroll with the
+  crown or a finger); tap a line to jump there. Plain lyrics just scroll. Works for music playing here or on
+  another device.
+- **Always on**: with the watch's always-on screen switched on, the app stays up when the screen dims and
+  shows the time, a dimmed cover, title and artist, like a watch face (`ui/screens/AmbientNowPlaying.kt`,
+  `AmbientLifecycleObserver`). On burn-in-protected screens the cover is grey, smaller, and shifts a few
+  pixels each minute.
+- **Following other devices** (`nowplaying/FollowPlaybackService.kt`), with no Data Layer:
+  - While music plays on the phone, web or a speaker, an ongoing activity shows the Homebeat icon on the watch
+    face (tap it for now playing) and a notification with cover, play/pause and skip. It also keeps the app
+    on screen for longer instead of dropping back to the watch face. Music playing on the watch itself gets
+    this from Media3.
+  - **Open when music starts** (Settings → Now playing, on by default): the service keeps running in the
+    background with a quiet notification, holding the Connect socket with an 80 s ping, and starts again after
+    a reboot or update. When music starts elsewhere it opens the app on Now Playing through a full-screen
+    notification (Android blocks background apps from starting activities). Not for 5 s after it starts,
+    and not when the music only paused for under 2 minutes. Turned off, the service only runs while music
+    plays elsewhere and stops 10 minutes after it stops.
 
 ## Shared code
 At build time, `syncPhoneSharedSources` copies these from `android/app` into `build/generated/phoneShared`:

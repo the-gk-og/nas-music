@@ -20,6 +20,11 @@
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
     <uses-feature android:name="android.hardware.sensor.heartrate" android:required="false" />
+    <!-- Follow music on other devices (nowplaying/FollowPlaybackService): a background service holding the
+         Connect socket, restarted at boot, which opens the app through a full-screen notification. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <application
         android:name=".WearApp"
@@ -32,6 +37,9 @@
 
         <!-- Works without a phone app: no Data Layer, everything goes to the server over the network. -->
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
+        <!-- Always-on (ambient) now playing: AmbientLifecycleObserver uses the watch's built-in Wear OS
+             system library (part of the OS, not Play Services, nothing is bundled in the APK). -->
+        <uses-library android:name="com.google.android.wearable" android:required="false" />
 
         <activity
             android:name=".ui.MainActivity"
@@ -60,6 +68,24 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <service
+            android:name=".nowplaying.FollowPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Remote control for music playing on the user's other devices: keeps a connection to the user's own music server so the watch can show and open now playing when playback starts elsewhere." />
+        </service>
+
+        <receiver
+            android:name=".nowplaying.FollowPlaybackService$BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".sleep.SleepWatchService"

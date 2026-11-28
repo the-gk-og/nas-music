@@ -21,6 +21,11 @@ data class WearPrefs(
     val sleepAutoAtNight: Boolean = true,
     /** Move a podcast/audiobook back to where it was when you last moved. */
     val sleepRewind: Boolean = true,
+    /**
+     * Open the watch app by itself when music starts on another device (phone, web, speaker). Keeps a light
+     * Connect socket open in the background, which costs some battery.
+     */
+    val autoOpen: Boolean = true,
 ) {
     companion object {
         const val RESERVE_MB = 500L
@@ -43,6 +48,7 @@ class WearSettings(context: Context) {
         sleepSpokenOnly = prefs.getBoolean("sleepSpokenOnly", true),
         sleepAutoAtNight = prefs.getBoolean("sleepAuto", true),
         sleepRewind = prefs.getBoolean("sleepRewind", true),
+        autoOpen = prefs.getBoolean("autoOpen", true),
     )
 
     fun update(f: (WearPrefs) -> WearPrefs) {
@@ -55,6 +61,7 @@ class WearSettings(context: Context) {
             .putBoolean("sleepSpokenOnly", n.sleepSpokenOnly)
             .putBoolean("sleepAuto", n.sleepAutoAtNight)
             .putBoolean("sleepRewind", n.sleepRewind)
+            .putBoolean("autoOpen", n.autoOpen)
             .apply()
         _state.value = n
     }

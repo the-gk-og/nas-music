@@ -94,6 +94,13 @@ class WearConnect(
         }
     }
 
+    /**
+     * Keep-alive ping. 25 s while someone is looking at the watch or it plays; 80 s when only the
+     * background "open when music starts" listener holds the socket, to save battery (still under
+     * Cloudflare's 100 s idle cut-off).
+     */
+    @Synchronized private fun pingIntervalMs(): Long = if (holders.isNotEmpty() && holders.all { it in LIGHT_HOLDERS }) 80_000 else 25_000
+
     private suspend fun runLoop() {
         var attempt = 0
         while (true) {
@@ -119,7 +126,7 @@ class WearConnect(
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     webSocket.send(hello(deviceName(), appVersion))
                     scope.launch {
-                        while (socket === webSocket) { delay(25_000); webSocket.send(ConnectProtocol.PING) }
+                        while (socket === webSocket) { delay(pingIntervalMs()); webSocket.send(ConnectProtocol.PING) }
                     }
                 }
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -193,6 +200,9 @@ class WearConnect(
     }
 
     companion object {
+        /** Holders that only listen in the background (see [pingIntervalMs]). */
+        val LIGHT_HOLDERS = setOf("follow")
+
         fun hello(deviceName: String, appVersion: String) = buildJsonObject {
             put("type", "hello"); put("deviceName", deviceName); put("kind", "watch")
             put("canPlay", true); put("appVersion", appVersion)
