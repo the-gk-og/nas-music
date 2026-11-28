@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -147,6 +149,14 @@ fun HomeScreen(c: AppContainer) {
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, { refreshing = true; reload++ }, Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize()) {
         item { TopBar(c, "${greeting()}${cfg?.username?.let { ", $it" } ?: ""}") }
+        // Straight to spoken word: the bottom bar keeps five tabs, so podcasts are one tap from Home too.
+        item(key = "spoken-chips") {
+            LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { FilterChip(false, { ui.go("spoken/podcasts") }, label = { Text("Podcasts") }, leadingIcon = { Icon(Icons.Default.Podcasts, null, Modifier.size(18.dp)) }) }
+                item { FilterChip(false, { ui.go("spoken/books") }, label = { Text("Audiobooks") }, leadingIcon = { Icon(Icons.Default.MenuBook, null, Modifier.size(18.dp)) }) }
+                item { FilterChip(false, { ui.go("spoken/radio") }, label = { Text("Radio") }, leadingIcon = { Icon(Icons.Default.Radio, null, Modifier.size(18.dp)) }) }
+            }
+        }
         if (offline || (failed && feed == null)) offlineHomeItems(c)
         settings.homeShelves.filterNot { it.startsWith("-") }.forEach { id ->
             when (id) {

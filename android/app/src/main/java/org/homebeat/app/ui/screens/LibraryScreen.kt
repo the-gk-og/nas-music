@@ -102,8 +102,10 @@ fun LibraryScreen(c: AppContainer) {
                     FilterChip(chip == k, { chip = k }, label = { Text(label) })
                     if (k == "downloaded" && phoneMusic) FilterChip(chip == "phone", { chip = "phone" }, label = { Text("On this phone") })
                 }
-                // Spoken word + live radio live apart from music (their own player, no recommendations).
-                FilterChip(false, { ui.go("spoken") }, label = { Text("Podcasts & more") })
+                // Spoken word sits right next to the music chips (its own pages, the same player).
+                FilterChip(false, { ui.go("spoken/podcasts") }, label = { Text("Podcasts") })
+                FilterChip(false, { ui.go("spoken/books") }, label = { Text("Audiobooks") })
+                FilterChip(false, { ui.go("spoken/radio") }, label = { Text("Radio") })
             }
             SORTS[chip]?.let { sorts -> Box {
                 IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Sort") }

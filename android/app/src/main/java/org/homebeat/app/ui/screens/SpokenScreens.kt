@@ -1,5 +1,24 @@
 package org.homebeat.app.ui.screens
 
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
+import kotlin.math.abs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -137,12 +156,12 @@ private fun Row2(title: String, subtitle: String?, leading: @Composable () -> Un
     }
 }
 
-/** Library → Podcasts & more: Podcasts · Audiobooks · Radio. */
+/** Podcasts & audiobooks (Library's chips, Home's shortcuts): Podcasts · Audiobooks · Radio. Plays in the main player. */
 @Composable
 fun SpokenScreen(c: AppContainer, initialTab: String = "podcasts") {
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     Column(Modifier.fillMaxSize()) {
-        BackBar("Podcasts & more")
+        BackBar("Podcasts & audiobooks")
         Row(Modifier.padding(horizontal = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("podcasts" to "Podcasts", "books" to "Audiobooks", "radio" to "Radio").forEach { (k, l) ->
                 FilterChip(tab == k, { tab = k }, label = { Text(l) })
@@ -511,94 +530,100 @@ private fun RadioTab(c: AppContainer) {
     }
 }
 
-/** The mini player while a podcast / audiobook / station is the current item of the player (here or remote). */
+/**
+ * The mini player while a podcast / audiobook / station is the player's current item (here or remote): the same
+ * bar as music's MiniPlayer (cover, title / chapter, play/pause, a skip button, progress line on top). Tap or
+ * swipe up opens Now Playing; swipe left / right for the next / previous chapter (else skip 30 s / back 15 s).
+ */
 @Composable
 fun SpokenMiniBar(c: AppContainer) {
     val ui = LocalUi.current
-    val scope = rememberCoroutineScope()
     val s by c.spoken.state.collectAsStateWithLifecycle()
     LaunchedEffect(s.playing) { while (s.playing) { c.player.refresh(); kotlinx.coroutines.delay(1000) } }
     val item = s.item ?: return
-    var expanded by remember { mutableStateOf(false) }
-    var sleepMenu by remember { mutableStateOf(false) }
-    val chapters = item.chapters
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
-        if (!s.live) LinearProgressIndicator(
-            progress = { ((s.positionS / (item.durationS ?: 0.0).coerceAtLeast(1.0))).toFloat().coerceIn(0f, 1f) },
+    var dx by remember { mutableFloatStateOf(0f) }
+    var dy by remember { mutableFloatStateOf(0f) }
+    Column(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { dx = 0f; dy = 0f },
+                    onDragEnd = {
+                        when {
+                            dy < -60 && abs(dy) > abs(dx) -> ui.go("now")
+                            dx < -80 -> spokenNext(c)
+                            dx > 80 -> spokenPrevious(c)
+                        }
+                    },
+                ) { change, amount -> change.consume(); dx += amount.x; dy += amount.y }
+            }
+            .clickable { ui.go("now") },
+    ) {
+        LinearProgressIndicator(
+            progress = { if (s.live) 0f else (s.positionS / (item.durationS ?: 0.0).coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f) },
             modifier = Modifier.fillMaxWidth(),
+            trackColor = Color.Transparent,
         )
-        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).clickable {
-                when (item.kind) { "episode" -> item.showId?.let { ui.go("podcast/$it") }; "book" -> ui.go("book/${item.id}"); else -> expanded = !expanded }
-            }, verticalAlignment = Alignment.CenterVertically) {
-                SpokenArt(item.artUrl, when (item.kind) { "book" -> Icons.Default.MenuBook; "station" -> Icons.Default.Radio; else -> Icons.Default.Podcasts }, 40.dp, round = s.live)
-                Column(Modifier.padding(horizontal = 10.dp)) {
-                    Text(if (s.live && s.nowPlaying != null) s.nowPlaying!! else item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                    val sub = when {
-                        s.error != null -> s.error!!
-                        s.remoteLabel != null -> s.remoteLabel!!
-                        s.live -> if (s.nowPlaying != null) item.title else if (s.buffering) "Connecting…" else "Live"
-                        s.chapterIndex >= 0 && chapters.size > 1 -> chapters[s.chapterIndex].title
-                        else -> item.subtitle
-                    }
-                    Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            SpokenArt(item.artUrl, kindIcon(item.kind), 44.dp, round = s.live)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(spokenTitle(s), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    s.remoteLabel ?: s.error ?: spokenSubtitle(s),
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (s.remoteLabel != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            if (!s.live) IconButton(onClick = { c.spoken.skip(-15.0) }) { Icon(Icons.Default.Replay, "Back 15 seconds") }
-            IconButton(onClick = { c.spoken.toggle() }) { Icon(if (s.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (s.playing) "Pause" else "Play") }
+            IconButton(onClick = { c.spoken.toggle() }) { Icon(if (s.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause") }
             if (!s.live) IconButton(onClick = { c.spoken.skip(30.0) }) { Icon(Icons.Default.Forward30, "Forward 30 seconds") }
-            IconButton(onClick = { expanded = !expanded }) { Icon(Icons.Default.Tune, "More controls") }
         }
-        if (expanded) Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-            if (!s.live) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(SpokenLogic.clock(s.positionS), style = MaterialTheme.typography.bodySmall)
-                    var drag by remember(item.id) { mutableStateOf<Float?>(null) }
-                    Slider(
-                        value = drag ?: s.positionS.toFloat(), onValueChange = { drag = it },
-                        onValueChangeFinished = { drag?.let { c.spoken.seekTo(it.toDouble()) }; drag = null },
-                        valueRange = 0f..((item.durationS ?: 1.0).toFloat().coerceAtLeast(1f)), modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                    )
-                    Text("-" + SpokenLogic.clock(((item.durationS ?: 0.0) - s.positionS) / s.speed), style = MaterialTheme.typography.bodySmall)
-                }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (chapters.size > 1) {
-                        IconButton(onClick = { c.spoken.chapter(false) }) { Icon(Icons.Default.SkipPrevious, "Previous chapter") }
-                        IconButton(onClick = { c.spoken.chapter(true) }) { Icon(Icons.Default.SkipNext, "Next chapter") }
-                    }
-                    SPEEDS.forEach { sp -> FilterChip(s.speed == sp, { c.spoken.setSpeed(sp) }, label = { Text("$sp×") }) }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Skip silence", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    Switch(s.skipSilence, { c.spoken.setSkipSilence(it) })
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box {
-                    TextButton(onClick = { sleepMenu = true }) {
-                        Text("Sleep: " + when {
-                            s.sleepEndOfChapter -> "end of chapter"
-                            s.sleepEndsAt != null -> "${((s.sleepEndsAt!! - System.currentTimeMillis()) / 60_000 + 1)} min"
-                            else -> "off"
-                        })
-                    }
-                    DropdownMenu(sleepMenu, { sleepMenu = false }) {
-                        DropdownMenuItem({ Text("Off") }, { c.spoken.setSleep(0); sleepMenu = false })
-                        listOf(5, 10, 15, 30, 45, 60, 90).forEach { m -> DropdownMenuItem({ Text("$m min") }, { c.spoken.setSleep(m); sleepMenu = false }) }
-                        if (chapters.size > 1) DropdownMenuItem({ Text("End of chapter") }, { c.spoken.setSleep(-1); sleepMenu = false })
-                    }
-                }
-                if (item.kind == "book") TextButton(onClick = {
-                    scope.launch { ui.toast = if (c.spoken.addBookmark(null)) "Bookmark added" else "Could not add bookmark" }
-                }) { Icon(Icons.Default.Bookmark, null); Text("Bookmark") }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { c.spoken.close() }) { Icon(Icons.Default.Close, "Stop") }
-            }
-        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
-/** Now Playing for a podcast episode / audiobook / station (the main player's current item). */
+private fun kindIcon(kind: String): ImageVector = when (kind) { "book" -> Icons.Default.MenuBook; "station" -> Icons.Default.Radio; else -> Icons.Default.Podcasts }
+
+private fun spokenTitle(s: org.homebeat.app.spoken.SpokenState): String {
+    val item = s.item ?: return ""
+    return if (s.live && s.nowPlaying != null) s.nowPlaying else item.title
+}
+
+private fun spokenSubtitle(s: org.homebeat.app.spoken.SpokenState): String {
+    val item = s.item ?: return ""
+    val chapters = item.chapters
+    return when {
+        s.live -> if (s.nowPlaying != null) item.title else if (s.buffering) "Connecting…" else "Live"
+        s.chapterIndex >= 0 && chapters.size > 1 -> chapters[s.chapterIndex].title
+        else -> item.subtitle
+    }
+}
+
+/** Next / previous for spoken word: the next chapter, else forward 30 s (back 15 s). */
+private fun spokenNext(c: AppContainer) {
+    val s = c.spoken.state.value
+    if (s.live) return
+    if ((s.item?.chapters?.size ?: 0) > 1) c.spoken.chapter(true) else c.spoken.skip(30.0)
+}
+
+private fun spokenPrevious(c: AppContainer) {
+    val s = c.spoken.state.value
+    if (s.live) return
+    if ((s.item?.chapters?.size ?: 0) > 1) c.spoken.chapter(false) else c.spoken.skip(-15.0)
+}
+
+private fun openShow(ui: org.homebeat.app.ui.UiController, item: org.homebeat.app.spoken.SpokenItem) {
+    when (item.kind) {
+        "episode" -> item.showId?.let { ui.go("podcast/$it") }
+        "book" -> ui.go("book/${item.id}")
+        else -> ui.go("spoken/radio")
+    }
+}
+
+/**
+ * Now Playing for a podcast episode / audiobook / station: the same screen as music (blurred cover behind, big
+ * cover, centred title, action row, seek bar, transport row), with skip back 15 / forward 30, chapters, speed and
+ * a sleep timer in the places music has repeat / shuffle, previous / next and its sleep timer.
+ */
 @Composable
 fun SpokenNowPlaying(c: AppContainer) {
     val ui = LocalUi.current
@@ -607,103 +632,208 @@ fun SpokenNowPlaying(c: AppContainer) {
     val np by c.player.state.collectAsStateWithLifecycle()
     val item = s.item ?: return
     val chapters = item.chapters
-    var sleepMenu by remember { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                when (item.kind) { "book" -> "Audiobook"; "station" -> "Internet radio"; else -> "Podcast" },
-                Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    var sleepOpen by remember { mutableStateOf(false) }
+    var speedOpen by remember { mutableStateOf(false) }
+    var chaptersOpen by remember { mutableStateOf(false) }
+    var volumeOpen by remember { mutableStateOf(false) }
+    var drag by remember(item.id) { mutableStateOf<Float?>(null) }
+    // In the tablet side pane there is no page to minimise.
+    val isPage = ui.nav.currentDestination?.route == "now"
+    val bigArt = item.artUrl.replace("size=256", "size=512")
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (android.os.Build.VERSION.SDK_INT >= 31 && item.artUrl.isNotBlank()) {
+            AsyncImage(
+                model = item.artUrl, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().blur(70.dp).graphicsLayer { alpha = 0.9f },
             )
-            IconButton(onClick = { ui.devicesOpen = true }) {
-                Icon(Icons.Default.SpeakerGroup, "Devices", tint = if (np.remote != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-            }
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0.7f), Color.Black.copy(alpha = 0.9f)))))
         }
-        Spacer(Modifier.size(8.dp))
-        SpokenArt(item.artUrl.replace("size=256", "size=512"), when (item.kind) { "book" -> Icons.Default.MenuBook; "station" -> Icons.Default.Radio; else -> Icons.Default.Podcasts }, 280.dp)
-        Spacer(Modifier.size(16.dp))
-        Text(if (s.live && s.nowPlaying != null) s.nowPlaying!! else item.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        Text(
-            when {
-                s.live && s.nowPlaying != null -> item.title
-                s.chapterIndex >= 0 && chapters.size > 1 -> chapters[s.chapterIndex].title
-                else -> item.subtitle
-            },
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
-            modifier = Modifier.clickable {
-                when (item.kind) { "episode" -> item.showId?.let { ui.go("podcast/$it") }; "book" -> ui.go("book/${item.id}") }
-            },
-        )
-        s.remoteLabel?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-        Spacer(Modifier.size(12.dp))
-        if (!s.live) {
-            var drag by remember(item.id) { mutableStateOf<Float?>(null) }
-            Slider(
-                value = drag ?: s.positionS.toFloat(), onValueChange = { drag = it },
-                onValueChangeFinished = { drag?.let { c.spoken.seekTo(it.toDouble()) }; drag = null },
-                valueRange = 0f..((item.durationS ?: 1.0).toFloat().coerceAtLeast(1f)), modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth()) {
-                Text(SpokenLogic.clock(drag?.toDouble() ?: s.positionS), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                Text("-" + SpokenLogic.clock(((item.durationS ?: 0.0) - s.positionS) / s.speed.coerceAtLeast(0.25f)), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!s.live && chapters.size > 1) IconButton(onClick = { c.spoken.chapter(false) }) { Icon(Icons.Default.SkipPrevious, "Previous chapter") }
-            if (!s.live) IconButton(onClick = { c.spoken.skip(-15.0) }) { Icon(Icons.Default.Replay, "Back 15 seconds") }
-            FilledIconButton(onClick = { c.spoken.toggle() }, modifier = Modifier.size(64.dp)) {
-                Icon(if (s.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (s.playing) "Pause" else "Play", Modifier.size(36.dp))
-            }
-            if (!s.live) IconButton(onClick = { c.spoken.skip(30.0) }) { Icon(Icons.Default.Forward30, "Forward 30 seconds") }
-            if (!s.live && chapters.size > 1) IconButton(onClick = { c.spoken.chapter(true) }) { Icon(Icons.Default.SkipNext, "Next chapter") }
-        }
-        if (!s.live) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SPEEDS.forEach { sp -> FilterChip(s.speed == sp, { c.spoken.setSpeed(sp) }, label = { Text("$sp×") }) }
-            }
+        val topBar: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Skip silence", Modifier.weight(1f))
-                Switch(s.skipSilence, { c.spoken.setSkipSilence(it) })
-            }
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box {
-                TextButton(onClick = { sleepMenu = true }) {
-                    Text("Sleep: " + when {
-                        s.sleepEndOfChapter -> "end of chapter"
-                        s.sleepEndsAt != null -> "${((s.sleepEndsAt!! - System.currentTimeMillis()) / 60_000 + 1)} min"
-                        else -> "off"
-                    })
+                if (isPage) IconButton(onClick = { ui.nav.popBackStack() }) { Icon(Icons.Default.KeyboardArrowDown, "Minimise") }
+                Text(
+                    s.remoteLabel ?: when (item.kind) { "book" -> "Audiobook"; "station" -> "Internet radio"; else -> "Podcast" },
+                    Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelLarge,
+                    color = if (s.remoteLabel != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (s.remoteLabel == null) IconButton(onClick = { sleepOpen = true }) {
+                    val on = s.sleepEndsAt != null || s.sleepEndOfChapter
+                    Icon(Icons.Default.Bedtime, if (on) "Sleep timer on" else "Sleep timer", tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                 }
-                DropdownMenu(sleepMenu, { sleepMenu = false }) {
-                    DropdownMenuItem({ Text("Off") }, { c.spoken.setSleep(0); sleepMenu = false })
-                    listOf(5, 10, 15, 30, 45, 60, 90).forEach { m -> DropdownMenuItem({ Text("$m min") }, { c.spoken.setSleep(m); sleepMenu = false }) }
-                    if (chapters.size > 1) DropdownMenuItem({ Text("End of chapter") }, { c.spoken.setSleep(-1); sleepMenu = false })
+                IconButton(onClick = { ui.devicesOpen = true }) {
+                    Icon(Icons.Default.SpeakerGroup, "Devices", tint = if (np.remote != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                 }
             }
-            if (item.kind == "book") TextButton(onClick = {
-                scope.launch { ui.toast = if (c.spoken.addBookmark(null)) "Bookmark added" else "Could not add bookmark" }
-            }) { Icon(Icons.Default.Bookmark, null); Text("Bookmark") }
-            Spacer(Modifier.weight(1f))
-            if (item.kind != "station") TextButton(onClick = {
-                c.spoken.markPlayed(item.kind, item.id, true); c.spoken.close(); ui.back()
-            }) { Text("Mark played") }
         }
-        if (chapters.size > 1) {
-            Text("Chapters", style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
-            chapters.forEachIndexed { i, ch ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { c.spoken.seekTo(ch.start) }.padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(ch.title.ifBlank { "Chapter ${i + 1}" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontWeight = if (i == s.chapterIndex) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (i == s.chapterIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                    Text(SpokenLogic.clock(ch.start), style = MaterialTheme.typography.bodySmall)
+        val cover: @Composable () -> Unit = {
+            Box(
+                Modifier.aspectRatio(1f).clip(if (s.live) CircleShape else RoundedCornerShape(6.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .pointerInput(item.id) {
+                        detectDragGestures(
+                            onDragStart = { dragX = 0f; dragY = 0f },
+                            onDragCancel = { dragX = 0f; dragY = 0f },
+                            onDragEnd = {
+                                when {
+                                    dragY > 120 && abs(dragY) > abs(dragX) -> if (isPage) ui.nav.popBackStack()
+                                    dragX < -100 -> spokenNext(c)
+                                    dragX > 100 -> spokenPrevious(c)
+                                }
+                                dragX = 0f; dragY = 0f
+                            },
+                        ) { change, amount -> change.consume(); dragX += amount.x; dragY += amount.y }
+                    }
+                    .clickable { openShow(ui, item) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(kindIcon(item.kind), null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f), modifier = Modifier.size(96.dp))
+                if (item.artUrl.isNotBlank()) AsyncImage(bigArt, "Cover. Tap for the show, swipe for the next or previous chapter", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+        }
+        val controls: @Composable () -> Unit = {
+            Spacer(Modifier.height(12.dp))
+            Text(spokenTitle(s), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (s.live && s.nowPlaying != null) item.title else item.subtitle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable { openShow(ui, item) },
+            )
+            if (!s.live && s.chapterIndex >= 0 && chapters.size > 1) {
+                Text(chapters[s.chapterIndex].title, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { chaptersOpen = true })
+            }
+            s.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (!s.live) TextButton(onClick = { speedOpen = true }) { Text("${s.speed}×", fontWeight = FontWeight.Bold) }
+                if (chapters.size > 1) IconButton(onClick = { chaptersOpen = true }) { Icon(Icons.AutoMirrored.Filled.List, "Chapters") }
+                if (item.kind == "book" && s.remoteLabel == null) IconButton(onClick = {
+                    scope.launch { ui.toast = if (c.spoken.addBookmark(null)) "Bookmark added" else "Could not add bookmark" }
+                }) { Icon(Icons.Default.Bookmark, "Add bookmark") }
+                Spacer(Modifier.weight(1f))
+                if (item.kind != "station") IconButton(onClick = {
+                    c.spoken.markPlayed(item.kind, item.id, true); c.spoken.close(); if (isPage) ui.back()
+                }) { Icon(Icons.Default.CheckCircle, "Mark played and stop") }
+                if (s.remoteLabel == null) IconButton(onClick = { c.spoken.close(); if (isPage) ui.back() }) { Icon(Icons.Default.Close, "Stop and close") }
+            }
+            if (s.live) {
+                Text(if (s.buffering) "Connecting…" else if (s.playing) "● Live" else "Paused", color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 14.dp))
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(SpokenLogic.clock(drag?.toDouble() ?: s.positionS), style = MaterialTheme.typography.bodySmall)
+                    Slider(
+                        value = drag ?: s.positionS.toFloat(), onValueChange = { drag = it },
+                        onValueChangeFinished = { drag?.let { c.spoken.seekTo(it.toDouble()) }; drag = null },
+                        valueRange = 0f..((item.durationS ?: 1.0).toFloat().coerceAtLeast(1f)),
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White),
+                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                    )
+                    Text("-" + SpokenLogic.clock(((item.durationS ?: 0.0) - (drag?.toDouble() ?: s.positionS)).coerceAtLeast(0.0) / s.speed.coerceAtLeast(0.25f)), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { volumeOpen = true }) { Icon(Icons.AutoMirrored.Filled.VolumeUp, "Volume", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (s.live) Spacer(Modifier.size(56.dp))
+                else IconButton(onClick = { c.spoken.skip(-15.0) }, modifier = Modifier.size(56.dp)) { Icon(Icons.Default.Replay, "Back 15 seconds", Modifier.size(40.dp)) }
+                IconButton(onClick = { c.spoken.toggle() }, modifier = Modifier.size(72.dp)) {
+                    Icon(if (s.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", Modifier.size(56.dp))
+                }
+                if (s.live) Spacer(Modifier.size(56.dp))
+                else IconButton(onClick = { c.spoken.skip(30.0) }, modifier = Modifier.size(56.dp)) { Icon(Icons.Default.Forward30, "Forward 30 seconds", Modifier.size(40.dp)) }
+                IconButton(onClick = { ui.go("equalizer") }) { Icon(Icons.Default.Equalizer, "Equalizer", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            // Where music shows "Up next": the chapter, with previous / next chapter either side.
+            if (!s.live && chapters.size > 1) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { c.spoken.chapter(false) }) { Icon(Icons.Default.SkipPrevious, "Previous chapter") }
+                    TextButton(onClick = { chaptersOpen = true }) {
+                        Text("Chapter ${(s.chapterIndex + 1).coerceAtLeast(1)} of ${chapters.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { c.spoken.chapter(true) }) { Icon(Icons.Default.SkipNext, "Next chapter") }
+                }
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            if (isPage && maxWidth > maxHeight) {
+                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(0.45f).fillMaxHeight().padding(vertical = 12.dp), contentAlignment = Alignment.Center) { cover() }
+                    Spacer(Modifier.width(20.dp))
+                    Column(
+                        Modifier.weight(0.55f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                    ) { topBar(); controls() }
+                }
+            } else {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    topBar()
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { cover() }
+                    controls()
                 }
             }
         }
     }
+
+    if (speedOpen) AlertDialog(
+        onDismissRequest = { speedOpen = false },
+        title = { Text("Playback speed") },
+        text = {
+            Column {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SPEEDS.forEach { sp -> FilterChip(s.speed == sp, { c.spoken.setSpeed(sp) }, label = { Text("$sp×") }) }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Skip silence", Modifier.weight(1f))
+                    Switch(s.skipSilence, { c.spoken.setSkipSilence(it) })
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { speedOpen = false }) { Text("Done") } },
+    )
+    if (sleepOpen) AlertDialog(
+        onDismissRequest = { sleepOpen = false },
+        title = { Text("Sleep timer") },
+        text = {
+            Column {
+                if (s.sleepEndOfChapter) Text("Stops at the end of this chapter", fontWeight = FontWeight.Bold)
+                s.sleepEndsAt?.let { Text("Stops in ${((it - System.currentTimeMillis()) / 60_000 + 1)} min", fontWeight = FontWeight.Bold) }
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(5, 10, 15, 30, 45, 60, 90).forEach { m -> FilterChip(false, { c.spoken.setSleep(m); sleepOpen = false }, label = { Text("$m min") }) }
+                }
+                if (chapters.size > 1) FilterChip(s.sleepEndOfChapter, { c.spoken.setSleep(-1); sleepOpen = false }, label = { Text("End of this chapter") })
+            }
+        },
+        dismissButton = { TextButton(onClick = { c.spoken.setSleep(0); sleepOpen = false }) { Text("Turn off") } },
+        confirmButton = { TextButton(onClick = { sleepOpen = false }) { Text("Done") } },
+    )
+    if (chaptersOpen) AlertDialog(
+        onDismissRequest = { chaptersOpen = false },
+        title = { Text("Chapters") },
+        text = {
+            LazyColumn {
+                items(chapters.size) { i ->
+                    val ch = chapters[i]
+                    Row(
+                        Modifier.fillMaxWidth().clickable { c.spoken.seekTo(ch.start); chaptersOpen = false }.padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(ch.title.ifBlank { "Chapter ${i + 1}" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            fontWeight = if (i == s.chapterIndex) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (i == s.chapterIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                        Text(SpokenLogic.clock(ch.start), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { chaptersOpen = false }) { Text("Close") } },
+    )
+    if (volumeOpen) AlertDialog(
+        onDismissRequest = { volumeOpen = false },
+        title = { Text("Volume") },
+        text = { Slider(np.volume, { c.player.setVolume(it) }) },
+        confirmButton = { TextButton(onClick = { volumeOpen = false }) { Text("Done") } },
+    )
 }

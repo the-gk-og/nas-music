@@ -240,7 +240,7 @@ private fun MainScaffold(c: AppContainer) {
                         enterTransition = { if (motion.enabled) fadeIn(motion.spec()) else EnterTransition.None },
                         exitTransition = { if (motion.enabled) fadeOut(motion.spec()) else ExitTransition.None },
                     ) { routes(c, motion) }
-                    if (wide && current != "now") SpokenMiniBar(c)
+                    if (wide && !sidePane && current != "now") SpokenMiniBar(c)
                     if (wide && !sidePane && current != "now") MiniPlayer(c)
                 }
                 if (sidePane) {
@@ -299,6 +299,7 @@ private fun NavGraphBuilder.routes(c: AppContainer, motion: MotionLevel) {
     composable("downloads") { DownloadsScreen(c) }
     composable("uploads") { org.homebeat.app.ui.screens.UploadScreen(c) }
     composable("spoken") { SpokenScreen(c) }
+    composable("spoken/{tab}") { e -> SpokenScreen(c, e.arguments?.getString("tab") ?: "podcasts") }
     composable("podcast/{id}") { e -> PodcastScreen(c, e.arguments?.getString("id").orEmpty()) }
     composable("book/{id}") { e -> BookScreen(c, e.arguments?.getString("id").orEmpty()) }
 }
