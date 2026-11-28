@@ -44,6 +44,7 @@
   import { queueLabel } from '../lib/queue';
   import Cover from './Cover.svelte';
   import Sheet from './Sheet.svelte';
+  import SpokenSheets from './SpokenSheets.svelte';
   import Art from './Art.svelte';
   import Avatar from './Avatar.svelte';
   import DevicesList from './DevicesList.svelte';
@@ -279,6 +280,8 @@
     </div>
     <div class="foot"><span></span><button class="btn text" onclick={() => ui.close()}>Cancel</button></div>
   </Sheet>
+{:else if d?.kind === 'spokenSpeed' || d?.kind === 'spokenSleep' || d?.kind === 'chapters'}
+  <SpokenSheets kind={d.kind} />
 {:else if d?.kind === 'speed'}
   <Sheet label="Play speed and pitch">
     <div class="pad">

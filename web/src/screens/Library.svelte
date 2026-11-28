@@ -153,7 +153,10 @@
       {#each CHIPS as [c, label]}
         <button class="chip" class:on={chip === c} role="tab" aria-selected={chip === c} onclick={() => ui.go('library', c)}>{label}</button>
       {/each}
-      <button class="chip" onclick={() => ui.go('spoken')}>Podcasts &amp; more</button>
+      <!-- Spoken word sits right next to the music chips (its own pages, the same player). -->
+      <button class="chip" onclick={() => ui.go('spoken', 'podcasts')}>Podcasts</button>
+      <button class="chip" onclick={() => ui.go('spoken', 'books')}>Audiobooks</button>
+      <button class="chip" onclick={() => ui.go('spoken', 'radio')}>Radio</button>
     </div>
     <div class="tools">
       {#if SORTS[chip].length}

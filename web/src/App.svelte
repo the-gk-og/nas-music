@@ -36,7 +36,8 @@
   import Account from './screens/Account.svelte';
   import AdminConsole from './screens/admin/AdminConsole.svelte';
   import PlayerBar from './components/PlayerBar.svelte';
-  import SpokenBar from './components/SpokenBar.svelte';
+  import SpokenNowPlaying from './screens/SpokenNowPlaying.svelte';
+  import { spoken } from './lib/spokenPlayer.svelte';
   import Spoken from './screens/spoken/Spoken.svelte';
   import PodcastDetail from './screens/spoken/PodcastDetail.svelte';
   import BookDetail from './screens/spoken/BookDetail.svelte';
@@ -104,8 +105,32 @@
   const sidePane = $derived(form === 'tablet' && tabletSidePane(appearance.width, appearance.height));
   const fullNow = $derived(name === 'now');
 
+  // One player: a podcast / audiobook / station takes the mini player, player bar and Now Playing while loaded.
+  // Music starting here closes it (its place is saved; it is in Continue listening).
+  let musicWasPlaying = false;
+  $effect(() => {
+    const p = player.playing;
+    if (p && !musicWasPlaying && spoken.current) spoken.close();
+    musicWasPlaying = p;
+  });
+  // As a remote: what the active device plays when that is a podcast / book / station.
+  $effect(() => {
+    void spoken.syncRemote(player.isRemote ? player.remoteState?.media : null);
+  });
+  // One volume for both.
+  $effect(() => {
+    spoken.setVolume(player.muted ? 0 : player.volume);
+  });
+  const spokenFront = $derived(spoken.inFront);
+
   // The playing song in the browser tab / taskbar title.
-  const docTitle = $derived(signedIn ? tabTitle(player.shown.track, player.shown.playing) : 'Homebeat');
+  const docTitle = $derived(
+    !signedIn
+      ? 'Homebeat'
+      : spokenFront
+        ? tabTitle({ title: spoken.shownTitle, artist: spoken.shownSubtitle }, spoken.shownPlaying)
+        : tabTitle(player.shown.track, player.shown.playing),
+  );
   $effect(() => {
     if (document.title !== docTitle) document.title = docTitle;
   });
@@ -129,7 +154,16 @@
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === ' ' || e.code === 'Space' || e.key === 'MediaPlayPause') {
+    if (spokenFront && (e.key === ' ' || e.code === 'Space' || e.key === 'MediaPlayPause' || e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      e.preventDefault();
+      if (e.key === 'ArrowRight') {
+        if (e.shiftKey) spoken.chapter(1);
+        else spoken.skip(30);
+      } else if (e.key === 'ArrowLeft') {
+        if (e.shiftKey) spoken.chapter(-1);
+        else spoken.skip(-15);
+      } else spoken.toggle();
+    } else if (e.key === ' ' || e.code === 'Space' || e.key === 'MediaPlayPause') {
       e.preventDefault();
       player.toggle();
     } else if (e.key === 'ArrowRight') {
@@ -178,7 +212,7 @@
     {:else if n === 'search'}<Search />
     {:else if n === 'library'}<Library />
     {:else if n === 'queue'}<Queues />
-    {:else if n === 'now'}<NowPlaying />
+    {:else if n === 'now'}{#if spokenFront}<SpokenNowPlaying />{:else}<NowPlaying />{/if}
     {:else if n === 'folders'}<Folders path={p} />
     {:else if n === 'album'}<AlbumDetail id={p} />
     {:else if n === 'artist'}<ArtistDetail id={p} />
@@ -219,12 +253,11 @@
           <div class="view">{@render page(name, ui.route.param)}</div>
         {/key}
       </div>
-      {#if !fullNow}<SpokenBar />{/if}
       {#if form !== 'desktop' && !fullNow}<MiniPlayer />{/if}
     </main>
     {#if form === 'desktop' && ui.panel && !fullNow && name !== 'admin'}<RightPanel />{/if}
     {#if sidePane}
-      <aside class="side">{#if fullNow}<Queues compact />{:else}<NowPlaying />{/if}</aside>
+      <aside class="side">{#if fullNow}<Queues compact />{:else if spokenFront}<SpokenNowPlaying />{:else}<NowPlaying />{/if}</aside>
     {/if}
     {#if form === 'desktop'}<div class="playerbar"><PlayerBar /></div>{/if}
   </div>

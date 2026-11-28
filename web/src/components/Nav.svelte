@@ -1,18 +1,20 @@
 <script lang="ts">
   // Navigation for every form (§2, §6): phone bottom tabs, tablet rail, desktop sidebar with playlists.
-  import { ChevronDown, ChevronRight, Compass, FolderPlus, House, Library, ListMusic, Plus, Search } from '@lucide/svelte';
+  import { ChevronDown, ChevronRight, Compass, FolderPlus, House, Library, ListMusic, Plus, Podcast, Search } from '@lucide/svelte';
   import { appearance } from '../lib/appearance.svelte';
   import { library } from '../lib/library.svelte';
   import { loadJson, saveJson } from '../lib/platform';
   import { buildTree } from '../lib/playlistFolders';
   import type { PlaylistFolder } from '../lib/types';
   import { session } from '../lib/session.svelte';
-  import { TABS, ui, type TabId } from '../lib/ui.svelte';
+  import { tabsFor, ui, type TabId } from '../lib/ui.svelte';
   import Avatar from './Avatar.svelte';
 
-  const ICONS: Record<TabId, typeof House> = { home: House, foryou: Compass, search: Search, library: Library, queue: ListMusic };
+  const ICONS: Record<TabId, typeof House> = { home: House, foryou: Compass, search: Search, library: Library, spoken: Podcast, queue: ListMusic };
   const form = $derived(appearance.form);
-  const tabs = $derived(form === 'desktop' ? TABS.filter((t) => t.id !== 'queue') : TABS);
+  const tabs = $derived(tabsFor(form));
+  // Phones have no Podcasts tab: its pages light up Library, where its chips are.
+  const active = (id: TabId) => ui.tab === id || (form === 'phone' && id === 'library' && ui.tab === 'spoken');
 
   // v10 playlist folders: a collapsible tree; drag a playlist or folder onto a folder (or the header) to move it.
   const tree = $derived(buildTree(library.folders, library.playlists));
@@ -80,12 +82,12 @@
       {@const Icon = ICONS[t.id]}
       <button
         class="tab"
-        class:active={ui.tab === t.id}
-        aria-current={ui.tab === t.id ? 'page' : undefined}
+        class:active={active(t.id)}
+        aria-current={active(t.id) ? 'page' : undefined}
         aria-label={t.label}
         onclick={() => (t.id === 'search' ? ui.focusSearch() : ui.go(t.id))}
       >
-        <Icon size={form === 'desktop' ? 22 : 24} strokeWidth={ui.tab === t.id ? 2.5 : 1.9} />
+        <Icon size={form === 'desktop' ? 22 : 24} strokeWidth={active(t.id) ? 2.5 : 1.9} />
         <span class="label">{t.label}</span>
       </button>
     {/each}

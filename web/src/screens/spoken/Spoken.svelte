@@ -1,8 +1,11 @@
 <script lang="ts">
-  // "Podcasts & more" (Library → Podcasts & more): Podcasts · Audiobooks · Radio, plus Continue listening.
+  // Podcasts & audiobooks (its own destination on tablet / desktop; Library's chips and Home on phones):
+  // Podcasts · Audiobooks · Radio, plus Continue listening. Plays in the same player as music.
   // Spoken word and live radio are kept apart from music: no queues, no events, no recommendations.
   import { ArrowLeft, Plus, Search, Trash2 } from '@lucide/svelte';
   import SpokenArt from '../../components/SpokenArt.svelte';
+  import TopBar from '../../components/TopBar.svelte';
+  import { appearance } from '../../lib/appearance.svelte';
   import { session } from '../../lib/session.svelte';
   import { remaining, spokenApi, type Audiobook, type ContinueItem, type Episode, type Podcast, type PodcastSearchResult, type Station, type StationSearchResult } from '../../lib/spoken';
   import { spoken } from '../../lib/spokenPlayer.svelte';
@@ -108,9 +111,10 @@
 </script>
 
 <div class="page spoken">
+  {#if appearance.form === 'desktop'}<TopBar />{/if}
   <div class="topbar">
-    <button class="icon-btn" aria-label="Back" onclick={() => ui.back()}><ArrowLeft size={24} /></button>
-    <h1>Podcasts &amp; more</h1>
+    {#if appearance.form === 'phone'}<button class="icon-btn" aria-label="Back" onclick={() => ui.back()}><ArrowLeft size={24} /></button>{/if}
+    <h1>Podcasts &amp; audiobooks</h1>
   </div>
   <div class="chips" role="tablist">
     {#each TABS as [t, label]}
@@ -240,6 +244,10 @@
 </div>
 
 <style>
+  /* side gutter like the music pages (the sticky top bar spans the width) */
+  .spoken > :not(.topbar) {
+    margin-inline: clamp(16px, 3vw, 32px);
+  }
   .spoken {
     padding-bottom: 120px;
   }

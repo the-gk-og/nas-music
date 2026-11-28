@@ -130,6 +130,10 @@
 </div>
 
 <style>
+  /* side gutter like the music pages (the sticky top bar spans the width) */
+  .pod > :not(.topbar) {
+    margin-inline: clamp(16px, 3vw, 32px);
+  }
   .pod {
     padding-bottom: 120px;
   }

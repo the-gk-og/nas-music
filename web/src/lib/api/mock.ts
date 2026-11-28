@@ -1,5 +1,6 @@
 // In-browser mock of the v2 server (HTTP + Connect hub), for `npm run dev:mock` and the server address "mock".
 // Login: admin / admin123 (admin) — or register with invite code WELCOME1.
+import { mockSpoken } from './mockSpoken';
 import type { SocketLike } from '../connect';
 import { parseLrc } from '../lyrics';
 import type {
@@ -898,6 +899,10 @@ export class MockBackend {
       return this.pinsList.map((p) => this.item(p.type, p.id));
     }
     if ((r = m(/^\/continue\/(queue|episode|book)\/([^/]+)$/)) && method === 'DELETE') return undefined;
+    if (/^\/(podcasts|audiobooks|stations|spoken)(\/|$)/.test(path)) {
+      const sp = mockSpoken(method, path);
+      if (sp !== undefined) return sp;
+    }
     if ((r = m(/^\/pins\/([a-z_]+)\/([^/]+)$/)) && method === 'DELETE') {
       this.pinsList = this.pinsList.filter((p) => !(p.type === r![1] && p.id === decodeURIComponent(r![2])));
       return undefined;

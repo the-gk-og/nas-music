@@ -97,6 +97,9 @@ export interface SpokenBridge {
   play(): void;
   pause(): void;
   seek(positionS: number): void;
+  /** Headset / lock-screen next and previous (chapter, else skip ±). */
+  next(): void;
+  prev(): void;
   setSpeed(s: number): void;
   /** Unload (music takes over). */
   close(): void;
@@ -1803,6 +1806,8 @@ export class Player {
 
   /** A spoken item started or stopped here: become the active device when it starts, report the state. */
   spokenChanged(started: boolean) {
+    // The music's lock-screen details come back once the spoken item is gone.
+    if (!this.spoken?.active()) this.mediaTrackId = null;
     if (started) {
       if (this.playing) this.pause();
       this.claim();
@@ -2024,14 +2029,16 @@ export class Player {
         /* unsupported action */
       }
     };
-    h('play', () => void this.play());
-    h('pause', () => this.pause());
-    h('stop', () => this.pause());
-    h('nexttrack', () => void this.next());
-    h('previoustrack', () => void this.prev());
-    h('seekto', (d) => d.seekTime != null && this.seek(d.seekTime));
-    h('seekbackward', (d) => this.seekBy(-(d.seekOffset ?? 10)));
-    h('seekforward', (d) => this.seekBy(d.seekOffset ?? 10));
+    // While a podcast / audiobook / station is loaded these drive it instead (one player for both).
+    const sp = () => (this.spoken?.active() ? this.spoken : null);
+    h('play', () => (sp() ? sp()!.play() : void this.play()));
+    h('pause', () => (sp() ? sp()!.pause() : this.pause()));
+    h('stop', () => (sp() ? sp()!.pause() : this.pause()));
+    h('nexttrack', () => (sp() ? sp()!.next() : void this.next()));
+    h('previoustrack', () => (sp() ? sp()!.prev() : void this.prev()));
+    h('seekto', (d) => d.seekTime != null && (sp() ? sp()!.seek(d.seekTime) : this.seek(d.seekTime)));
+    h('seekbackward', (d) => (sp() ? sp()!.seek(sp()!.position() - (d.seekOffset ?? 15)) : this.seekBy(-(d.seekOffset ?? 10))));
+    h('seekforward', (d) => (sp() ? sp()!.seek(sp()!.position() + (d.seekOffset ?? 30)) : this.seekBy(d.seekOffset ?? 10)));
   }
 
   private mediaTrackId: string | null = null;

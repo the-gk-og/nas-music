@@ -1,7 +1,7 @@
 // UI state: hash routing, tabs, sheets/dialogs, toasts.
 import type { Track } from './types';
 
-export type TabId = 'home' | 'foryou' | 'search' | 'library' | 'queue';
+export type TabId = 'home' | 'foryou' | 'search' | 'library' | 'spoken' | 'queue';
 
 /** v3 destinations (§2): five bottom tabs on phones, a rail on tablets, the sidebar on desktop. */
 export const TABS: { id: TabId; label: string }[] = [
@@ -9,8 +9,16 @@ export const TABS: { id: TabId; label: string }[] = [
   { id: 'foryou', label: 'For You' },
   { id: 'search', label: 'Search' },
   { id: 'library', label: 'Library' },
+  { id: 'spoken', label: 'Podcasts' },
   { id: 'queue', label: 'Queue' },
 ];
+
+/** Phones keep five bottom tabs: Podcasts & books are in Library's chips and on Home there instead. */
+export function tabsFor(form: 'phone' | 'tablet' | 'desktop'): { id: TabId; label: string }[] {
+  if (form === 'desktop') return TABS.filter((t) => t.id !== 'queue');
+  if (form === 'phone') return TABS.filter((t) => t.id !== 'spoken');
+  return TABS;
+}
 
 export type PanelId = 'queue' | 'lyrics' | 'devices';
 
@@ -43,9 +51,9 @@ const TAB_OF: Record<string, TabId> = {
   list: 'library',
   smart: 'library',
   'smart-edit': 'library',
-  spoken: 'library',
-  podcast: 'library',
-  book: 'library',
+  spoken: 'spoken',
+  podcast: 'spoken',
+  book: 'spoken',
   queue: 'queue',
   queues: 'queue',
 };
@@ -79,6 +87,9 @@ export type Dialog =
   | { kind: 'addToQueue'; tracks: Track[] }
   | { kind: 'speed' }
   | { kind: 'sleep' }
+  | { kind: 'spokenSpeed' }
+  | { kind: 'spokenSleep' }
+  | { kind: 'chapters' }
   | { kind: 'lyricsEditor'; track: Track; raw: string }
   | { kind: 'devices' }
   | { kind: 'jam' }

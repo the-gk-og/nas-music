@@ -1,6 +1,6 @@
 <script lang="ts">
   // Home (§3.1): greeting + avatar, then Start radio, Your devices, Recently played, Continue listening, Pinned.
-  import { Laptop, Monitor, Radio, Smartphone, Sparkles, Speaker, WandSparkles } from '@lucide/svelte';
+  import { BookOpen, Laptop, Monitor, Podcast, Radio, RadioTower, Smartphone, Sparkles, Speaker, WandSparkles } from '@lucide/svelte';
   import Avatar from '../components/Avatar.svelte';
   import Card from '../components/Card.svelte';
   import QuickTile from '../components/QuickTile.svelte';
@@ -67,6 +67,12 @@
       <button aria-label="Profile and settings" onclick={() => ui.open({ kind: 'profile' })}><Avatar name={session.saved.username ?? '?'} size={38} /></button>
     {/if}
   </header>
+  <!-- Straight to spoken word (phones have no Podcasts tab). -->
+  <div class="pad spoken-chips">
+    <button class="chip" onclick={() => ui.go('spoken', 'podcasts')}><Podcast size={16} /> Podcasts</button>
+    <button class="chip" onclick={() => ui.go('spoken', 'books')}><BookOpen size={16} /> Audiobooks</button>
+    <button class="chip" onclick={() => ui.go('spoken', 'radio')}><RadioTower size={16} /> Radio</button>
+  </div>
   {#if error}<p class="muted pad">{error}</p>{/if}
   {#if !feed}<div class="empty">Loading…</div>{/if}
 
@@ -132,6 +138,19 @@
   }
   .pad {
     padding: 4px var(--gutter);
+  }
+  .spoken-chips {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .spoken-chips .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
   }
   .h {
     margin: 22px var(--gutter) 10px;

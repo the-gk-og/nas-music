@@ -76,6 +76,7 @@ class SpokenPlayer {
   error = $state('');
 
   private audio: HTMLAudioElement | null = null;
+  private volume = 1;
   private part = 0;
   private lastSave = 0;
   private outbox = loadOutbox();
@@ -102,6 +103,7 @@ class SpokenPlayer {
     if (this.audio) return this.audio;
     const a = new Audio();
     a.preload = 'auto';
+    a.volume = this.volume;
     a.addEventListener('play', () => {
       this.playing = true;
       player.spokenChanged(true);
@@ -295,6 +297,60 @@ class SpokenPlayer {
     return this.position;
   }
 
+  get shownSpeed(): number {
+    return this.remote ? (player.remoteState?.speed ?? 1) : this.speed;
+  }
+
+  get shownDuration(): number {
+    return this.shownItem?.duration ?? 0;
+  }
+
+  /**
+   * A podcast / audiobook / station is what the player shows (mini player, player bar, Now Playing), in place of
+   * music: there is one player, and whichever kind of thing is loaded is in it. Music starting closes the spoken item.
+   */
+  get inFront(): boolean {
+    return this.remote ? !!this.remoteItem : !!this.current;
+  }
+
+  /** Big line: the live song on a station, else the episode / book / station name. */
+  get shownTitle(): string {
+    const c = this.shownItem;
+    if (!c) return '';
+    return this.live && this.nowPlaying ? this.nowPlaying : c.title;
+  }
+
+  /** Small line: the station on a live song, the chapter, or the show / author. */
+  get shownSubtitle(): string {
+    const c = this.shownItem;
+    if (!c) return '';
+    if (this.live) return this.nowPlaying ? c.title : c.subtitle || 'Live radio';
+    const i = this.shownChapterIndex;
+    return i >= 0 && c.chapters.length > 1 && c.chapters[i] ? c.chapters[i].title : c.subtitle;
+  }
+
+  /** The show's or book's own page (the station list for radio). */
+  openShow() {
+    const c = this.shownItem;
+    if (!c) return;
+    if (c.kind === 'episode' && c.showId) ui.go('podcast', c.showId);
+    else if (c.kind === 'book') ui.go('book', c.id);
+    else ui.go('spoken', 'radio');
+  }
+
+  /** Sleep timer as a short label ('' when off). */
+  get sleepLabel(): string {
+    if (this.sleepAt === 'chapter') return 'End of chapter';
+    if (typeof this.sleepAt === 'number') return `${Math.max(1, Math.ceil((this.sleepAt - this.sleepNow) / 60000))} min`;
+    return '';
+  }
+
+  /** Follows the music player's volume / mute (one volume for the one player). */
+  setVolume(v: number) {
+    this.volume = Math.max(0, Math.min(1, v));
+    if (this.audio) this.audio.volume = this.volume;
+  }
+
   get shownChapterIndex(): number {
     return chapterAt((this.shownItem?.chapters ?? []).map((c) => c.start), this.shownPosition);
   }
@@ -372,6 +428,10 @@ class SpokenPlayer {
   }
 
   setSpeed(s: number) {
+    if (this.remote) {
+      player.setSpeed(s);
+      return;
+    }
     this.speed = s;
     if (this.audio) this.audio.playbackRate = s;
     const c = this.current;
@@ -531,6 +591,19 @@ class SpokenPlayer {
     ms.setActionHandler('seekbackward', this.live ? null : () => this.skip(-15));
     ms.setActionHandler('seekforward', this.live ? null : () => this.skip(30));
   }
+
+  /** Headset / lock-screen next and previous: the next or previous chapter, else skip forward 30 s / back 15 s. */
+  mediaNext() {
+    if (this.live) return;
+    if ((this.shownItem?.chapters.length ?? 0) > 1) this.chapter(1);
+    else this.skip(30);
+  }
+
+  mediaPrev() {
+    if (this.live) return;
+    if ((this.shownItem?.chapters.length ?? 0) > 1) this.chapter(-1);
+    else this.skip(-15);
+  }
 }
 
 export const spoken = new SpokenPlayer();
@@ -547,6 +620,8 @@ player.spoken = {
   },
   pause: () => spoken.pause(),
   seek: (p) => void spoken.seek(p),
+  next: () => spoken.mediaNext(),
+  prev: () => spoken.mediaPrev(),
   setSpeed: (s) => spoken.setSpeed(s),
   close: () => spoken.close(),
   savedAt: () => spoken.savedAt(),

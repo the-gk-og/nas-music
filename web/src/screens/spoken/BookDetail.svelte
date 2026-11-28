@@ -76,6 +76,10 @@
 </div>
 
 <style>
+  /* side gutter like the music pages (the sticky top bar spans the width) */
+  .book > :not(.topbar) {
+    margin-inline: clamp(16px, 3vw, 32px);
+  }
   .book {
     padding-bottom: 120px;
   }
