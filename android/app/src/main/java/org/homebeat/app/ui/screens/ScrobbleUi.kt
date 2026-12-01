@@ -173,6 +173,10 @@ fun ScrobbleSettings(c: AppContainer) {
                                     Text("Show \"now playing\"", Modifier.weight(1f))
                                     Switch(s.nowPlaying, { on -> act({ c.api.putScrobble(s.service, ScrobbleSettingsBody(nowPlaying = on)) }) }, enabled = !busy)
                                 }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Send favourites as loves", Modifier.weight(1f))
+                                    Switch(s.syncLoves, { on -> act({ c.api.putScrobble(s.service, ScrobbleSettingsBody(syncLoves = on)) }) }, enabled = !busy)
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (s.failed > 0) OutlinedButton(enabled = !busy, onClick = { act({ c.api.retryScrobbles() }, "Retrying") }) { Text("Retry failed") }
                                     if (s.needsReauth && s.service == "lastfm") OutlinedButton(enabled = !busy, onClick = { connectLastfm() }) { Text("Reconnect") }

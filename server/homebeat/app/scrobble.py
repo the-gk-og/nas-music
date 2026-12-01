@@ -14,6 +14,11 @@ to 6 h, then given up after MAX_ATTEMPTS). Auth failures pause the account (`nee
 rows. Dedupe: a second event for the same track whose start is within the same playthrough is skipped.
 "Now playing" is sent when the user's Connect state starts playing a new track (best effort, never queued).
 
+Favourites (Dec 2026): with the user setting `scrobble.<service>.loves` = true, starring a song sends a Last.fm
+"love" / ListenBrainz "love" feedback, and un-starring takes it back. These ride in the same outbox with event
+ids "love:<event id>" / "unlove:<event id>" (only the newest pending one per track is kept). ListenBrainz needs
+the track's MusicBrainz recording id; without one the love is marked ignored.
+
 Opt-in: nothing is scrobbled unless the user connected and enabled a service. A device can opt out with the
 user setting `device.<deviceId>.scrobble` = false. Erasing all listening data clears the outbox.
 """
@@ -131,9 +136,63 @@ def status(conn: sqlite3.Connection, cfg, uid: str) -> dict:
             "connectedAt": a["connected_at"] if a else None, "lastScrobbleAt": a["last_scrobble_at"] if a else None,
             "lastError": a["last_error"] if a else None, "lastErrorAt": a["last_error_at"] if a else None,
             "pending": counts.get("pending", 0), "failed": counts.get("failed", 0), "sent": counts.get("sent", 0),
-            "ignored": counts.get("ignored", 0),
+            "ignored": counts.get("ignored", 0), "syncLoves": loves_enabled(conn, uid, s),
         })
     return {"services": out}
+
+
+# ---------- favourites -> loves ----------
+
+LOVE_PREFIXES = ("love:", "unlove:")
+_NOT_LOVE = "event_id NOT LIKE 'love:%' AND event_id NOT LIKE 'unlove:%'"
+
+
+def loves_key(service: str) -> str:
+    return f"scrobble.{service}.loves"
+
+
+def loves_enabled(conn: sqlite3.Connection, uid: str, service: str) -> bool:
+    r = conn.execute("SELECT value FROM user_settings WHERE user_id = ? AND key = ?",
+                     (uid, loves_key(service))).fetchone()
+    return bool(r) and r[0].strip() == "true"
+
+
+def set_loves(conn: sqlite3.Connection, uid: str, service: str, on: bool) -> None:
+    conn.execute("INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?) "
+                 "ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value",
+                 (uid, loves_key(service), "true" if on else "false"))
+
+
+def is_love(event_id: str) -> bool:
+    return event_id.startswith(LOVE_PREFIXES)
+
+
+def enqueue_loves(conn: sqlite3.Connection, uid: str, event_ids: list[str], now: datetime | None = None) -> int:
+    """Queue star / unstar events (by id) as loves / unloves for each enabled service with loves switched on.
+    A newer star or unstar of the same track replaces one still waiting to be sent. Returns rows added."""
+    services = [r["service"] for r in conn.execute(
+        "SELECT service FROM scrobble_accounts WHERE user_id = ? AND enabled = 1 AND token IS NOT NULL", (uid,))
+        if loves_enabled(conn, uid, r["service"])]
+    if not services or not event_ids:
+        return 0
+    now = now or datetime.now(UTC)
+    rows = conn.execute(
+        f"SELECT id, type, at, track_id FROM events WHERE user_id = ? AND imported IS NULL "
+        f"AND type IN ('star','unstar') AND id IN ({','.join('?' * len(event_ids))}) ORDER BY at",
+        (uid, *event_ids)).fetchall()
+    added = 0
+    for r in rows:
+        key = ("love:" if r["type"] == "star" else "unlove:") + r["id"]
+        ts = int(datetime.fromisoformat(r["at"]).timestamp())
+        for s in services:
+            conn.execute("DELETE FROM scrobble_queue WHERE user_id = ? AND service = ? AND track_id = ? "
+                         "AND status = 'pending' AND (event_id LIKE 'love:%' OR event_id LIKE 'unlove:%') "
+                         "AND listened_at <= ?", (uid, s, r["track_id"], ts))
+            added += conn.execute(
+                "INSERT OR IGNORE INTO scrobble_queue (user_id, service, event_id, track_id, listened_at, status, "
+                "next_attempt_at, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
+                (uid, s, key, r["track_id"], ts, iso(now), iso(now))).rowcount
+    return added
 
 
 # ---------- enqueue (from POST /events) ----------
@@ -169,7 +228,7 @@ def enqueue(conn: sqlite3.Connection, uid: str, event_ids: list[str], now: datet
         for s in services:
             dup = conn.execute(
                 "SELECT 1 FROM scrobble_queue WHERE user_id = ? AND service = ? AND track_id = ? "
-                "AND listened_at > ? AND listened_at < ? AND event_id != ?",
+                f"AND listened_at > ? AND listened_at < ? AND event_id != ? AND {_NOT_LOVE}",
                 (uid, s, r["track_id"], ts - window, ts + window, r["id"])).fetchone()
             if dup:
                 continue
@@ -338,6 +397,33 @@ def lastfm_scrobble(client: httpx.Client, cfg, sk: str, items: list[tuple[dict, 
     return out
 
 
+def lb_feedback(client: httpx.Client, token: str, mbid: str, score: int) -> None:
+    try:
+        r = client.post(f"{LB_API}/1/feedback/recording-feedback", headers={"Authorization": f"Token {token}"},
+                        json={"recording_mbid": mbid, "score": score})
+    except httpx.HTTPError as e:
+        raise ScrobbleError("retry", f"ListenBrainz unreachable: {e}") from e
+    _lb_check(r)
+
+
+def _send_love(client, cfg, acct, row, m: dict) -> tuple[str, str | None]:
+    """(status, message) for one love/unlove row. Raises ScrobbleError for auth / retry problems."""
+    love = row["event_id"].startswith("love:")
+    if acct["service"] == "listenbrainz":
+        if not m.get("mbid"):
+            return "ignored", "no MusicBrainz recording ID for this song (ListenBrainz needs one for loves)"
+        lb_feedback(client, acct["token"], m["mbid"], 1 if love else 0)
+        return "sent", None
+    try:
+        lastfm_call(client, cfg, "track.love" if love else "track.unlove",
+                    {"sk": acct["token"], "artist": m["artist"], "track": m["title"]})
+    except ScrobbleError as e:
+        if e.kind != "bad":
+            raise
+        return "failed", str(e)[:500]
+    return "sent", None
+
+
 # ---------- flush ----------
 
 
@@ -414,7 +500,32 @@ def flush(conn: sqlite3.Connection, cfg, transport=None, now: datetime | None = 
                 if not rows:
                     break
                 meta = track_meta(conn, list({r["track_id"] for r in rows}))
+                fetched = len(rows)
                 rows = [r for r in rows if r["track_id"] in meta]
+                loves = [r for r in rows if is_love(r["event_id"])]
+                rows = [r for r in rows if not is_love(r["event_id"])]
+                stop = False
+                for lr in loves:
+                    try:
+                        st, msg = _send_love(client, cfg, a, lr, meta[lr["track_id"]])
+                    except ScrobbleError as e:
+                        if e.kind == "auth":
+                            _set_error(conn, a["user_id"], a["service"], str(e), reauth=True)
+                            counts["paused"] += 1
+                        else:
+                            _retry_rows(conn, [lr["event_id"]], a["user_id"], a["service"], str(e), now)
+                            _set_error(conn, a["user_id"], a["service"], str(e))
+                            counts["retry"] += 1
+                        stop = True
+                        break
+                    _mark(conn, a["user_id"], a["service"], lr["event_id"], st, msg)
+                    counts[st] += 1
+                if stop:
+                    break
+                if not rows:
+                    if fetched < BATCH or len(loves) < fetched:
+                        break
+                    continue
                 try:
                     results = _send_batch(client, cfg, a, rows, meta, version)
                 except ScrobbleError as e:
@@ -440,7 +551,7 @@ def flush(conn: sqlite3.Connection, cfg, transport=None, now: datetime | None = 
                 if ok:
                     _upsert(conn, a["user_id"], a["service"], last_scrobble_at=iso(now), last_error=None,
                             last_error_at=None)
-                if len(rows) < BATCH:
+                if fetched < BATCH or len(rows) + len(loves) < fetched:
                     break
     return counts
 

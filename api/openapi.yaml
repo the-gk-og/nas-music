@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Homebeat API
-  version: 0.12.0
+  version: 0.13.0
   description: |
     Contract between the Homebeat server and its clients (Android app, web player, desktop app). All paths
     are under /api/v1. v2 (docs/v2.md): multi-user and invite-only; everything about listening is per user.
@@ -10,6 +10,13 @@ info:
     set by login/register with `"cookie": true`. Cross-origin requests (Tauri desktop app) must use the bearer
     header; CORS allows `tauri://localhost` and `http(s)://tauri.localhost` without credentials.
     Errors are `{"detail": "..."}` with a 4xx/5xx status. A disabled user's tokens get 401.
+    0.13.0 (no schema change): quality-of-life batch. GET /me/history lists the caller's plays newest first
+    (paged by `cursor`) and DELETE /me/history/{eventId} forgets one (taste, play counts and Wrapped stop counting
+    it; an unsent scrobble of it is dropped). GET /me/hidden lists thumbed-down songs and DELETE /me/hidden/{trackId}
+    un-hides one (recorded as a thumb_clear event). GET /library/random-albums picks albums at random ("Random
+    album", and with `tracks=true` "Shuffle albums"). PUT /me/scrobble/{service} takes `syncLoves`: starring a
+    song then sends a love to that service and un-starring takes it back. User setting `seasonal.filter`
+    (bool, default true) keeps Christmas music out of mixes and radio outside December.
     0.12.0 (schema v12): song credits. GET /library/tracks/{id}/credits lists who produced, wrote and played on a
     track (MusicBrainz recording, work and release relationships, plus the file's composer/lyricist tags), grouped
     into producers / writers / musicians / engineers / other, each person with how many OTHER songs in the
@@ -245,6 +252,26 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: '#/components/schemas/Album' } }
+  /library/random-albums:
+    get:
+      summary: 0.13.0 Albums in random order (family mode respected). "Random album" uses count=1; "Shuffle albums"
+        uses tracks=true and plays the albums back to back, each in disc/track order.
+      parameters:
+        - { name: count, in: query, schema: { type: integer, default: 1, minimum: 1, maximum: 50 } }
+        - { name: tracks, in: query, schema: { type: boolean, default: false }, description: include each album's tracks }
+      responses:
+        '200':
+          description: albums (with `tracks` when tracks=true; albums with no playable tracks are left out)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  allOf:
+                    - $ref: '#/components/schemas/Album'
+                    - type: object
+                      properties:
+                        tracks: { type: array, items: { $ref: '#/components/schemas/Track' } }
   /library/albums/{albumId}:
     get:
       parameters: [ { name: albumId, in: path, required: true, schema: { type: string } } ]
@@ -837,6 +864,10 @@ paths:
         v10 `library.classical` (bool, default false): classical mode. Album pages group tracks under their
         work with a play-work button and show movement names; the composer is shown before the performer;
         the library gets Composers and Works.
+        0.13.0 `seasonal.filter` (bool, default true; validated on PUT): outside December, songs whose genre,
+        title or album title says Christmas (also Xmas, Navidad, Weihnacht, Jingle Bells, holiday songs/music)
+        are left out of mixes, radio and "more like this". A radio started from such a song, album, artist,
+        playlist or vibe still plays them. false = never filter.
       responses:
         '200':
           description: settings
@@ -3688,6 +3719,7 @@ paths:
               properties:
                 enabled: { type: boolean }
                 nowPlaying: { type: boolean }
+                syncLoves: { type: boolean, description: '0.13.0: favourites -> loves (Last.fm track.love, ListenBrainz love feedback); default false' }
       responses:
         '200':
           description: status
@@ -4234,6 +4266,62 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { type: object, properties: { kind: { type: string }, id: { type: string }, applied: { type: boolean }, progress: { oneOf: [ { $ref: '#/components/schemas/SpokenProgress' }, { type: 'null' } ] } } } }
+  /me/history:
+    get:
+      summary: |
+        0.13.0 Listening history: the caller's plays (and skips with skips=true), newest first, including imported
+        listens (`imported` names the source). Page with `cursor` = the previous page's `next`.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 200 } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: skips, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: history page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/HistoryItem' } }
+                  next: { type: [string, 'null'], description: cursor for the next page; null at the end }
+  /me/history/{eventId}:
+    parameters: [ { name: eventId, in: path, required: true, schema: { type: string } } ]
+    delete:
+      summary: |
+        0.13.0 Forget one play or skip: it no longer counts for taste, play counts, Wrapped or On this day. A scrobble
+        of it that hasn't been sent yet is dropped (one already sent stays on that service). 404 if not the caller's.
+      responses:
+        '204': { description: forgotten }
+        '404': { description: no such play }
+  /me/hidden:
+    get:
+      summary: 0.13.0 Hidden songs (the caller's thumbs-down), most recently hidden first. They never appear in mixes or radio.
+      responses:
+        '200':
+          description: hidden tracks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tracks]
+                properties:
+                  tracks:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/Track'
+                        - type: object
+                          properties:
+                            hiddenAt: { type: [string, 'null'], format: date-time }
+  /me/hidden/{trackId}:
+    parameters: [ { name: trackId, in: path, required: true, schema: { type: string } } ]
+    delete:
+      summary: 0.13.0 Un-hide a song (stores a thumb_clear event for the caller, like a client sending one).
+      responses:
+        '204': { description: no longer hidden }
+        '404': { description: unknown track }
   /continue:
     get:
       summary: |
@@ -6393,6 +6481,25 @@ components:
         failed: { type: integer, description: given up (POST /me/scrobble/retry sends them again) }
         sent: { type: integer }
         ignored: { type: integer, description: rejected by the service (e.g. Last.fm drops plays older than 14 days) }
+        syncLoves:
+          type: boolean
+          description: |
+            0.13.0: starring a song sends a love (Last.fm track.love / ListenBrainz feedback score 1) and un-starring
+            removes it. Loves go through the same outbox (counted in pending/sent/failed/ignored). ListenBrainz needs
+            the song's MusicBrainz recording id; without one the love is ignored.
+    HistoryItem:
+      type: object
+      required: [id, type, at, track]
+      properties:
+        id: { type: string, description: "the event id, for DELETE /me/history/{eventId}" }
+        type: { type: string, enum: [play, skip] }
+        at: { type: string, format: date-time }
+        positionS: { type: [number, 'null'] }
+        source: { type: [string, 'null'] }
+        imported: { type: [string, 'null'], description: 'import source (listenbrainz, spotify, lastfm) or null' }
+        deviceName: { type: [string, 'null'] }
+        deviceKind: { type: [string, 'null'] }
+        track: { $ref: '#/components/schemas/Track' }
     ScrobbleStatus:
       type: object
       required: [services, importedEvents]

@@ -210,12 +210,15 @@ private fun AlbumsSection(c: AppContainer, view: String, sort: String) {
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(sort) { albums = runCatching { loadAllAlbums(c, sort) }.onFailure { failed = true }.getOrNull() }
     val a = albums
-    when {
-        failed -> Message("Albums need a connection to the server.")
-        a == null -> Loading()
-        else -> GridOrList(a, view == "grid", { it.id },
-            cell = { ShelfCard(c, ShelfItem("album", it.id, it.title, it.artist, artUrl = org.homebeat.app.data.FeedRepository.art(it.id), album = it), width = 150.dp) },
-            row = { al -> ListRow(al.title, listOfNotNull(al.artist, al.year?.toString()).joinToString(" · "), { AlbumArt(al.id, 52.dp) }) { ui.go("album/${al.id}") } })
+    Column {
+        if (!failed) AlbumShuffleRow(c)   // api 0.13: Random album / Shuffle albums
+        when {
+            failed -> Message("Albums need a connection to the server.")
+            a == null -> Loading()
+            else -> GridOrList(a, view == "grid", { it.id },
+                cell = { ShelfCard(c, ShelfItem("album", it.id, it.title, it.artist, artUrl = org.homebeat.app.data.FeedRepository.art(it.id), album = it), width = 150.dp) },
+                row = { al -> ListRow(al.title, listOfNotNull(al.artist, al.year?.toString()).joinToString(" · "), { AlbumArt(al.id, 52.dp) }) { ui.go("album/${al.id}") } })
+        }
     }
 }
 

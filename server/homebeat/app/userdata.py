@@ -60,6 +60,8 @@ def _validate(key: str, value: Any) -> None:
         raise ValueError("dj.every must be a whole number from 1 to 10")
     if base == "library.classical" and not isinstance(value, bool):  # v10 classical mode
         raise ValueError("library.classical must be true or false")
+    if base == "seasonal.filter" and not isinstance(value, bool):  # Dec 2026: Christmas music out of season
+        raise ValueError("seasonal.filter must be true or false")
     if base in _SHELF_LISTS and not (isinstance(value, list) and all(isinstance(x, str) for x in value)):
         raise ValueError(f"{base} must be a list of shelf ids")
 

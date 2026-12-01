@@ -178,6 +178,8 @@ export interface ScrobbleService {
   failed: number;
   sent: number;
   ignored?: number;
+  /** 0.13.0: favourites are sent as loves (Last.fm love / ListenBrainz love feedback). */
+  syncLoves?: boolean;
 }
 export interface ScrobbleImport {
   state: 'running' | 'done' | 'error';
@@ -1097,3 +1099,24 @@ export interface DjIntro {
   durationMs: number;
   voice: string;
 }
+
+/** 0.13.0 GET /me/history: one play (or skip). */
+export interface HistoryItem {
+  id: string;
+  type: 'play' | 'skip';
+  at: string;
+  positionS?: number | null;
+  source?: string | null;
+  imported?: string | null;
+  deviceName?: string | null;
+  deviceKind?: string | null;
+  track: Track;
+}
+export interface HistoryPage {
+  items: HistoryItem[];
+  next: string | null;
+}
+/** 0.13.0 GET /me/hidden: a thumbed-down song. */
+export type HiddenTrack = Track & { hiddenAt?: string | null };
+/** 0.13.0 GET /library/random-albums?tracks=true */
+export type AlbumWithTracks = Album & { tracks?: Track[] };

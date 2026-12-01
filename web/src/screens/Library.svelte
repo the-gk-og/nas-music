@@ -1,6 +1,7 @@
 <script lang="ts">
   // Library (§3.3): chips Playlists · Albums · Artists · Genres · Folders · Songs; sort; grid/list per chip.
-  import { ArrowUpDown, Ban, ChevronRight, ClockPlus, Ellipsis, Flame, Folder, FolderPlus, Heart, History, Plus, Sparkles, Tag } from '@lucide/svelte';
+  import { ArrowUpDown, Ban, ChevronRight, ClockPlus, Dices, Ellipsis, EyeOff, Flame, Folder, FolderPlus, Heart, History, ListMusic, Plus, Shuffle, Sparkles, Tag } from '@lucide/svelte';
+  import { player } from '../lib/player.svelte';
   import ItemGrid from '../components/ItemGrid.svelte';
   import TopBar from '../components/TopBar.svelte';
   import TrackList from '../components/TrackList.svelte';
@@ -132,6 +133,17 @@
   const composerList = $derived((composers ?? []).slice().sort((a, b) => (sort === 'works' ? b.workCount - a.workCount : a.name.localeCompare(b.name))));
   const genreList = $derived((genres ?? []).slice().sort((a, b) => (sort === 'count' ? (b.trackCount ?? 0) - (a.trackCount ?? 0) : a.name.localeCompare(b.name))));
 
+  /** 0.13.0: open an album picked at random. */
+  async function randomAlbum() {
+    try {
+      const [a] = await session.api.randomAlbums(1);
+      if (a) ui.go('album', a.id);
+      else ui.toast('No albums yet');
+    } catch (e) {
+      ui.toast((e as Error).message);
+    }
+  }
+
   async function newPlaylist() {
     const name = await ui.prompt('New playlist', 'Name', '', 'Create');
     if (!name) return;
@@ -186,6 +198,8 @@
       {#if !inFolder}
         <button class="sm" onclick={() => ui.go('list', 'all')}><Tag size={22} />All songs</button>
         <button class="sm" onclick={() => ui.go('new')}><Sparkles size={22} />New this week</button>
+        <button class="sm" onclick={() => ui.go('history')}><ListMusic size={22} />Listening history</button>
+        <button class="sm" onclick={() => ui.go('hidden')}><EyeOff size={22} />Hidden songs</button>
       {/if}
       <button class="sm new" onclick={newPlaylist}><Plus size={22} />New playlist</button>
       <button class="sm new" onclick={() => library.newFolder(inFolder)}><FolderPlus size={22} />New folder</button>
@@ -204,6 +218,12 @@
     {#if inFolder && !items.length && !subfolders.length}<div class="empty">This folder is empty. Use "Move to folder" on a playlist to file it here.</div>{/if}
     <ItemGrid {items} section="lib.playlists" />
   {:else if chip === 'albums' || chip === 'artists'}
+    {#if chip === 'albums'}
+      <div class="smart">
+        <button class="sm" onclick={randomAlbum}><Dices size={22} />Random album</button>
+        <button class="sm" onclick={() => player.shuffleAlbums()}><Shuffle size={22} />Shuffle albums</button>
+      </div>
+    {/if}
     {#if (chip === 'albums' ? albums : artists) === null}<div class="empty">Loading…</div>{:else}<ItemGrid {items} section="lib.{chip}" />{/if}
   {:else if chip === 'composers'}
     {#if !composers}<div class="empty">Loading…</div>

@@ -59,6 +59,7 @@ def get_scrobble(me: Device = Depends(device), conn: Conn = Depends(db), c: AppC
 class ScrobbleSettings(BaseModel):
     enabled: bool | None = None
     nowPlaying: bool | None = None
+    syncLoves: bool | None = None   # favourites -> Last.fm love / ListenBrainz love feedback
 
 
 @router.put("/me/scrobble/{service}")
@@ -74,6 +75,8 @@ def put_scrobble(service: Service, body: ScrobbleSettings, me: Device = Depends(
         cols["now_playing"] = int(body.nowPlaying)
     if cols:
         scrobble._upsert(conn, me.user_id, service, **cols)
+    if body.syncLoves is not None:
+        scrobble.set_loves(conn, me.user_id, service, body.syncLoves)
     return _status(conn, c, me.user_id)
 
 

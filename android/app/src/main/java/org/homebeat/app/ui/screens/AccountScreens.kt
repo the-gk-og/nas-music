@@ -276,6 +276,12 @@ fun DataSettingsScreen(c: AppContainer) {
                 "and only ever goes to your own server.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        SeasonalSwitch(c)   // api 0.13
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { ui.go("list/history") }) { Text("Listening history") }
+            OutlinedButton(onClick = { ui.go("list/hidden") }) { Text("Hidden songs") }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
         OutlinedButton(onClick = { turnOn(ContextSignal.entries.filter { it !in enabled }) }) { Text("Turn everything on") }
         ContextSignal.entries.forEach { s ->
             Row(verticalAlignment = Alignment.CenterVertically) {

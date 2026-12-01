@@ -5,6 +5,7 @@
     Moon,
     Captions,
     Disc3,
+    EyeOff,
     Folder,
     Gauge,
     Info,
@@ -56,6 +57,7 @@
   import { isPinType, library } from '../lib/library.svelte';
   import { samples } from '../lib/samples.svelte';
   import { splitDuplicates } from '../lib/tracksel';
+  import { getLastPlaylist, setLastPlaylist } from '../lib/lastPlaylist';
 
   const d = $derived(ui.dialog);
 
@@ -120,7 +122,11 @@
 
   async function addTo(p: Playlist) {
     if (d?.kind !== 'addToPlaylist') return;
-    let add = d.tracks;
+    await addTracksTo(p, d.tracks);
+  }
+  /** Add to a playlist (warning about songs already in it); remembers it as the last playlist. */
+  async function addTracksTo(p: { id: string; name: string }, tracks: import('../lib/types').Track[]) {
+    let add = tracks;
     // Warn before adding songs the playlist already has.
     const have = await session.api.playlist(p.id).then((x) => new Set((x.tracks ?? []).map((t) => t.id))).catch(() => null);
     const split = have ? splitDuplicates(add, have) : null;
@@ -133,12 +139,19 @@
     }
     try {
       await session.api.addToPlaylist(p.id, add.map((t) => t.id));
+      setLastPlaylist({ id: p.id, name: p.name });
+      lastPlaylist = getLastPlaylist();
       ui.toast(add.length === 1 ? `Added to "${p.name}"` : `Added ${add.length} songs to "${p.name}"`);
       ui.close();
     } catch (e) {
+      if ((e as { status?: number }).status === 404 || (e as { status?: number }).status === 403) {
+        setLastPlaylist(null);   // deleted, or no longer shared with me
+        lastPlaylist = null;
+      }
       ui.toast((e as Error).message);
     }
   }
+  let lastPlaylist = $state(getLastPlaylist());
   async function newPlaylist() {
     if (d?.kind !== 'addToPlaylist') return;
     const tracks = d.tracks;
@@ -147,6 +160,8 @@
     try {
       const p = await session.api.createPlaylist(name);
       await session.api.addToPlaylist(p.id, tracks.map((t) => t.id));
+      setLastPlaylist({ id: p.id, name: p.name ?? name });
+      lastPlaylist = getLastPlaylist();
       ui.toast(`Added to "${name}"`);
     } catch (e) {
       ui.toast((e as Error).message);
@@ -208,6 +223,9 @@
       <hr />
       <button onclick={() => { ui.close(); void player.addToQueue([t], 'next'); }}><ListStart />Play next</button>
       <button onclick={() => ui.open({ kind: 'addToQueue', tracks: [t] })}><ListEnd />Add to a queue</button>
+      {#if lastPlaylist}
+        <button onclick={() => addTracksTo(lastPlaylist!, [t])}><ListPlus />Add to "{lastPlaylist.name}"</button>
+      {/if}
       <button onclick={() => ui.open({ kind: 'addToPlaylist', tracks: [t] })}><ListPlus />Add to playlists</button>
       {#if d.ctx.queueId != null && d.ctx.position != null}
         <button onclick={() => { ui.close(); void player.removeFromQueue(d.ctx.queueId!, d.ctx.position!); }}><X />Remove from this queue</button>
@@ -217,6 +235,7 @@
       <button onclick={() => goto('artist', t.artistId)}><User />Go to artist</button>
       <button onclick={() => { ui.close(); void player.startRadio({ type: 'track', id: t.id }, `${t.title} radio`); }}><Radio />Start radio</button>
       <button onclick={() => moreLike(t.id)}><Sparkles />More like this</button>
+      <button onclick={() => { ui.close(); player.hideSong(t); }}><EyeOff />Hide from mixes and radio</button>
       <button onclick={() => goto('credits', t.id)}><Users />Credits</button>
       <button onclick={() => ui.open({ kind: 'songInfo', trackId: t.id })}><Info />Song info</button>
       {#if session.isAdmin}<button onclick={() => ui.open({ kind: 'tagEdit', trackIds: [t.id], title: t.title })}><Tags />Edit tags</button>{/if}

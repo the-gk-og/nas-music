@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import zlib
 from collections import defaultdict
@@ -541,6 +542,35 @@ def family_mask(conn: sqlite3.Connection, user_id: str | None, lib: Library) -> 
     return np.array([t in hidden for t in lib.ids], dtype=bool)
 
 
+# Seasonal filter (Dec 2026): Christmas music stays out of mixes, radio and "more like this" outside December,
+# unless the user switched it off (user setting `seasonal.filter` = false). A radio seeded from a seasonal song,
+# album, artist or playlist (or a vibe that asks for Christmas) still plays it.
+SEASONAL_SETTING = "seasonal.filter"
+SEASONAL_MONTHS = (12,)
+SEASONAL_RE = re.compile(r"\b(christmas\w*|x-?mas|navidad|weihnacht\w*|jingle bells?|holiday (songs?|music))\b",
+                         re.IGNORECASE)
+
+
+def is_seasonal_text(*texts: str | None) -> bool:
+    return any(t and SEASONAL_RE.search(t) for t in texts)
+
+
+def in_season(now: datetime, tz_name: str) -> bool:
+    return now.astimezone(local_tz(tz_name)).month in SEASONAL_MONTHS
+
+
+def seasonal_mask(conn: sqlite3.Connection, user_settings: dict[str, Any], lib: Library, now: datetime,
+                  tz_name: str) -> np.ndarray | None:
+    """Bool mask over the library of seasonal (Christmas) tracks to keep out right now, or None (in season,
+    filter off, or nothing seasonal). Matches genre, song title and album title."""
+    if user_settings.get(SEASONAL_SETTING) is False or not len(lib) or in_season(now, tz_name):
+        return None
+    albums = {r[0]: r[1] for r in conn.execute("SELECT id, title FROM albums")}
+    mask = np.array([is_seasonal_text(lib.genre[i], lib.title[i], albums.get(lib.album[i]))
+                     for i in range(len(lib))], dtype=bool)
+    return mask if mask.any() else None
+
+
 class Recommender:
     """Everything the mix builder needs for one user and one run."""
 
@@ -559,7 +589,10 @@ class Recommender:
         self.lib = load_library(conn, self.version)
         self.disabled = cx.disabled_fields(user_settings)
         self.sig = collect_signals(self.store, user_id, self.lib, self.settings, self.tz, self.now, self.disabled)
-        self.sig.hidden = family_mask(conn, user_id, self.lib)
+        self.family_hidden = family_mask(conn, user_id, self.lib)
+        self.seasonal = seasonal_mask(conn, user_settings, self.lib, self.now, self.tz)
+        self.sig.hidden = (self.family_hidden if self.seasonal is None else self.seasonal if self.family_hidden
+                           is None else self.family_hidden | self.seasonal)
         self.is_new_user = self.sig.n_plays < self.settings.int("ai.rec.new_user_plays")
         self.popularity = np.zeros(len(self.lib))
         if self.is_new_user and len(self.lib):
@@ -567,6 +600,17 @@ class Recommender:
             self.popularity = np.array([pop.get(t, 0) for t in self.lib.ids], dtype=float)
         self.model: TasteModel | None = None
         self._static: np.ndarray | None = None
+
+    def allow_seasonal(self, anchors: list[int] | None = None, text: str | None = None) -> bool:
+        """Lift the seasonal filter for this run when a seed asks for it: any anchor track is seasonal, or the
+        text mentions Christmas. Returns True when it was lifted."""
+        if self.seasonal is None:
+            return False
+        if not (any(self.seasonal[i] for i in (anchors or [])) or is_seasonal_text(text)):
+            return False
+        self.seasonal = None
+        self.sig.hidden = self.family_hidden
+        return True
 
     # --- model lifecycle
     def train(self, save: bool = True) -> TasteModel:

@@ -50,6 +50,8 @@
   import { family } from './lib/family.svelte';
   import { notifications } from './lib/notifications.svelte';
   import NewMusic from './screens/NewMusic.svelte';
+  import History from './screens/History.svelte';
+  import HiddenSongs from './screens/HiddenSongs.svelte';
 
   /** `/join/<code>` (served by the server) or `#/join/<code>` registers with an invite. */
   function inviteFromUrl(): string {
@@ -233,6 +235,8 @@
     {:else if n === 'blend'}<BlendPage id={p || 'new'} />
     {:else if n === 'settings'}<Settings />
     {:else if n === 'new'}<NewMusic />
+    {:else if n === 'history'}<History />
+    {:else if n === 'hidden'}<HiddenSongs />
     {:else if n === 'equalizer'}<Equalizer />
     {:else if n === 'account'}<Account />
     {:else if n === 'admin'}<AdminConsole />

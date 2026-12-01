@@ -66,6 +66,25 @@ interface HomebeatApi {
     @GET("library/albums/{id}")
     suspend fun album(@Path("id") id: String): AlbumDetail
 
+    /** api 0.13: albums in random order. count=1 for "Random album"; tracks=true for "Shuffle albums". */
+    @GET("library/random-albums")
+    suspend fun randomAlbums(@Query("count") count: Int = 1, @Query("tracks") tracks: Boolean = false): List<AlbumDetail>
+
+    /** api 0.13: listening history, newest first; pass the previous page's `next` as cursor. */
+    @GET("me/history")
+    suspend fun history(@Query("cursor") cursor: String? = null, @Query("limit") limit: Int = 100): HistoryPage
+
+    /** api 0.13: forget one play (taste, play counts and Wrapped stop counting it). */
+    @DELETE("me/history/{eventId}")
+    suspend fun forgetPlay(@Path("eventId") eventId: String): Response<Unit>
+
+    /** api 0.13: thumbed-down songs. */
+    @GET("me/hidden")
+    suspend fun hidden(): HiddenTracks
+
+    @DELETE("me/hidden/{trackId}")
+    suspend fun unhide(@Path("trackId") trackId: String): Response<Unit>
+
     /** "9 of 12" from MusicBrainz; 409 when turned off on the server, 503 when MusicBrainz can't be reached. */
     @GET("library/albums/{id}/completeness")
     suspend fun albumCompleteness(@Path("id") id: String): AlbumCompleteness
