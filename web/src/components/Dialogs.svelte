@@ -41,7 +41,7 @@
   import { session } from '../lib/session.svelte';
   import { family } from '../lib/family.svelte';
   import type { Playlist, TrackInfo } from '../lib/types';
-  import { ui } from '../lib/ui.svelte';
+  import { ui, type Dialog } from '../lib/ui.svelte';
   import { queueLabel } from '../lib/queue';
   import Cover from './Cover.svelte';
   import Sheet from './Sheet.svelte';
@@ -59,7 +59,14 @@
   import { splitDuplicates } from '../lib/tracksel';
   import { getLastPlaylist, setLastPlaylist } from '../lib/lastPlaylist';
 
-  const d = $derived(ui.dialog);
+  // The open dialog, as the sheets below see it. It follows ui.dialog when effects run rather than at once, so a
+  // button that calls ui.close() and then still reads the song or list it was opened for (`t`, `d.ctx`, ...)
+  // gets them instead of throwing on a null dialog ("Play next", "Start radio", "Hide" all do that).
+  let shown = $state.raw<Dialog | null>(ui.dialog);
+  $effect.pre(() => {
+    shown = ui.dialog;
+  });
+  const d = $derived(shown);
 
   // ---- song info ----
   let info = $state<TrackInfo | null>(null);
