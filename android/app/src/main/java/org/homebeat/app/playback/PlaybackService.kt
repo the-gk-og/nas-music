@@ -175,6 +175,7 @@ class PlaybackService : MediaLibraryService() {
                     .sortedWith(compareBy({ it.artist.lowercase() }, { it.album.lowercase() }, { it.discNo ?: 0 }, { it.trackNo ?: 0 }))
             },
             paired = { c.secureStore.config.value != null },
+            spoken = { c.spokenApi },
         )
 
         tracker = FeedbackTracker(player, c.events, c.contextCollector).also { it.attach() }

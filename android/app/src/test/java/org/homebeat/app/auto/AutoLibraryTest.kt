@@ -24,6 +24,11 @@ import org.homebeat.app.data.api.Album
 import org.homebeat.app.data.api.AlbumDetail
 import org.homebeat.app.data.api.AppVoiceCommand
 import org.homebeat.app.data.api.HomebeatApi
+import org.homebeat.app.data.api.PodcastList
+import org.homebeat.app.data.api.EpisodeList
+import org.homebeat.app.data.api.SpokenApi
+import org.homebeat.app.data.api.PlaylistFolder
+import org.homebeat.app.data.api.Genre
 import org.homebeat.app.data.api.Playlist
 import org.homebeat.app.data.api.Queue
 import org.homebeat.app.data.api.SearchResult
@@ -65,13 +70,16 @@ class AutoLibraryTest {
         val out = lib.onRoot("com.google.android.projection.gearhead", hints(4))
         assertEquals(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM, out.extras.getInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE))
         val auto = lib.children(AutoLibrary.ROOT, "com.google.android.projection.gearhead")
-        assertEquals(listOf("foryou", "library", "radio", "downloads"), auto.map { it.mediaId })
+        assertEquals(listOf("foryou", "library", "playlists", "podcasts"), auto.map { it.mediaId })
         assertTrue(auto.all { it.browsable() && !it.playable() })
 
         // A browser without a limit (Wear, AAOS media centre, tests) gets every section at the top.
         lib.onRoot("other", null)
         val flat = lib.children(AutoLibrary.ROOT, "other").map { it.mediaId }
-        assertEquals(listOf("foryou", "continue", "playlists", "albums", "artists", "radio", "downloads"), flat)
+        assertEquals(listOf("foryou", "continue", "library", "playlists", "albums", "artists", "radio", "podcasts", "downloads"), flat)
+        // Room for 6 but not all 9: the compact tabs plus Radio and Downloads.
+        assertEquals(listOf("foryou", "library", "playlists", "podcasts", "radio", "downloads"),
+            AutoLibrary.rootChildren(6).map { it.mediaId })
         assertEquals(2, AutoLibrary.rootChildren(2).size)
         assertTrue(lib.root().browsable())
     }
@@ -79,8 +87,10 @@ class AutoLibraryTest {
     @Test fun `library folder and albums use grid hints`() = runBlocking {
         val lib = AutoLibrary({ api(emptyMap()) })
         val kids = lib.children(AutoLibrary.LIBRARY)
-        assertEquals(listOf("playlists", "albums", "artists"), kids.map { it.mediaId })
-        assertEquals(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, kids[1].extra(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE))
+        assertEquals(listOf("list:favourites", "songs", "artists", "albums", "genres", "list:recently_added", "playlists", "downloads"),
+            kids.map { it.mediaId })
+        assertEquals(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, kids[3].extra(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE))
+        assertTrue(kids.all { it.browsable() })
     }
 
     @Test fun `for you starts with the smart shuffle, then queues, then mixes`() = runBlocking {
@@ -95,11 +105,67 @@ class AutoLibraryTest {
             ))
         })
         val items = lib.children(AutoLibrary.FOR_YOU)
-        assertEquals(listOf("radio:moment", "queue:q-new", "queue:q-old"), items.map { it.mediaId })
-        assertTrue(items.all { it.playable() })
-        assertEquals("Continue listening", items[1].extra(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE))
-        assertEquals("Song b · Artist", items[1].mediaMetadata.subtitle)
-        assertEquals(ArtProvider.uri(auth, "al2", 256), items[1].mediaMetadata.artworkUri)
+        assertEquals(listOf("radio:moment", "radio:random", "queue:q-new", "queue:q-old", "list:recently_played", "list:most_played"),
+            items.map { it.mediaId })
+        assertTrue(items.take(4).all { it.playable() })
+        assertTrue(items.drop(4).all { it.browsable() })
+        assertEquals("Continue listening", items[2].extra(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE))
+        assertEquals("Song b · Artist", items[2].mediaMetadata.subtitle)
+        assertEquals(ArtProvider.uri(auth, "al2", 256), items[2].mediaMetadata.artworkUri)
+    }
+
+    @Test fun `playlists tab shows folders, then the playlists outside any folder`() = runBlocking {
+        val lists = listOf(
+            Playlist("p1", "Gym", trackCount = 3), Playlist("p2", "Road", trackCount = 1, folderId = "f1"),
+            Playlist("p3", "Lost", folderId = "gone"),
+        )
+        val folders = listOf(PlaylistFolder("f1", "Trips", playlistCount = 1), PlaylistFolder("f2", "Old", parentId = "f1"))
+        val lib = AutoLibrary({ api(mapOf("playlists" to { _ -> lists }, "playlistFolders" to { _ -> folders })) })
+        assertEquals(listOf("pfolder:f1", "playlist:p1", "playlist:p3"), lib.children(AutoLibrary.PLAYLISTS).map { it.mediaId })
+        assertEquals(listOf("pfolder:f2", "playlist:p2"), lib.children("pfolder:f1").map { it.mediaId })
+        // Servers without folders: every playlist at the top.
+        val old = AutoLibrary({ api(mapOf("playlists" to { _ -> lists })) })
+        assertEquals(3, old.children(AutoLibrary.PLAYLISTS).size)
+    }
+
+    @Test fun `smart lists, genres and songs play as one queue`() = runBlocking {
+        val lib = AutoLibrary({
+            api(mapOf(
+                "smartList" to { a -> assertEquals("favourites", a[0]); listOf(t("l1"), t("l2")) },
+                "genres" to { _ -> listOf(Genre("Rock", 2), Genre("Empty", 0)) },
+                "genreTracks" to { a -> assertEquals("Rock", a[0]); listOf(t("g1")) },
+                "allTracks" to { _ -> listOf(t("s1"), t("s2")) },
+            ))
+        })
+        val liked = lib.children(AutoLibrary.LIKED)
+        assertEquals("play|list:favourites|l2", liked[1].mediaId)
+        val e = lib.expand(liked[1].mediaId)!!
+        assertEquals(listOf("l1", "l2"), e.tracks.map { it.id })
+        assertEquals("Liked songs", e.queueName)
+        assertEquals(1, e.startIndex)
+        assertEquals(listOf("genre:Rock"), lib.children(AutoLibrary.GENRES).map { it.mediaId })
+        assertEquals(listOf("play|genre:Rock|g1"), lib.children("genre:Rock").map { it.mediaId })
+        assertEquals(2, lib.children(AutoLibrary.SONGS).size)
+        assertEquals("Liked songs", lib.item(AutoLibrary.LIKED)?.mediaMetadata?.title)
+    }
+
+    @Test fun `podcasts tab lists new episodes, shows and audiobooks that resume where they stopped`() = runBlocking {
+        val spoken = Proxy.newProxyInstance(SpokenApi::class.java.classLoader, arrayOf(SpokenApi::class.java)) { _, m, _ ->
+            when (m.name) {
+                "inbox" -> json.decodeFromString<EpisodeList>("""{"episodes":[{"id":"e1","podcastId":"pc1","podcastTitle":"Show","title":"Ep 1"}]}""")
+                "podcasts" -> json.decodeFromString<PodcastList>("""{"podcasts":[{"id":"pc1","title":"Show"}]}""")
+                "episodes" -> json.decodeFromString<EpisodeList>("""{"episodes":[{"id":"e2","podcastId":"pc1","title":"Ep 2"}]}""")
+                else -> throw IOException("no ${m.name}")
+            }
+        } as SpokenApi
+        val lib = AutoLibrary({ api(emptyMap()) }, spoken = { spoken })
+        val items = lib.children(AutoLibrary.PODCASTS)
+        assertEquals(listOf("continue:episode:e1", "podcast:pc1"), items.map { it.mediaId })
+        assertEquals("episode" to "e1", AutoLibrary.parseContinueId(items[0].mediaId))
+        assertTrue(items[0].playable() && items[1].browsable())
+        assertEquals(listOf("continue:episode:e2"), lib.children("podcast:pc1").map { it.mediaId })
+        // No spoken API: a message row, not a crash.
+        assertEquals(AutoLibrary.OFFLINE_ID, AutoLibrary({ api(emptyMap()) }).children(AutoLibrary.PODCASTS).single().mediaId)
     }
 
     @Test fun `album children play the whole album from the tapped song`() = runBlocking {
