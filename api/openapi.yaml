@@ -4550,6 +4550,7 @@ components:
             kind: { type: string, description: 'playlist | album | artist | song | mix | radio | vibe | moment' }
             id: { type: [string, 'null'] }
             title: { type: string }
+            seed: { type: string, description: 'kind radio only: what id is (playlist | artist | album | song)' }
         queueId: { type: string }
         local: { type: boolean, description: '0.9.1, /me/voice/command only: the app does it itself (see there)' }
         volume: { type: number, minimum: 0, maximum: 1, description: 'local volume: set this level' }

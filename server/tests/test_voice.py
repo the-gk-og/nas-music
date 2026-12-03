@@ -368,6 +368,27 @@ def test_app_voice_plays_here_and_controls_locally(client, conn):
     assert client.post(f"{API}/me/voice/command", json={}).status_code == 400
 
 
+def test_app_voice_dry_run_resolves_assistant_searches(client, conn):
+    """Android Auto / Assistant "play X on Homebeat": the app turns the search (and its focus extras) into these
+    sentences and asks for a dry run, then plays the answer itself. Nothing is queued or played by the server."""
+    ids = track_ids(conn)
+    gym = client.post(f"{API}/playlists", json={"name": "Gym", "trackIds": [ids["Song 2"]]}).json()
+    before = len(client.get(f"{API}/queues").json())
+
+    def item(text):
+        r = client.post(f"{API}/me/voice/command", json={"text": text, "dryRun": True}).json()
+        assert r["ok"] and r["intent"] == "play" and "queueId" not in r, r
+        return r["item"]
+
+    assert item("play the playlist gym") == {"kind": "playlist", "id": gym["id"], "title": "Gym"}
+    assert item("play gym")["kind"] == "playlist"
+    assert item("play music by the band")["kind"] == "artist"
+    assert item("play the album second by the band")["kind"] == "album"
+    assert item("play the song closing by the band") == {"kind": "song", "id": ids["Closing"], "title": "Closing"}
+    assert item("play some music")["kind"] == "moment"
+    assert len(client.get(f"{API}/queues").json()) == before
+
+
 def test_app_voice_plays_on_a_named_speaker(client, conn, speakers):
     bedroom, _ = speakers
     ids = track_ids(conn)

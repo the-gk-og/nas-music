@@ -2,12 +2,14 @@ package org.homebeat.app.playback
 
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.withTimeout
+import org.homebeat.app.data.api.AppVoiceCommand
 import org.homebeat.app.data.api.HomebeatApi
 import org.homebeat.app.data.api.Queue
 import org.homebeat.app.data.api.RadioContext
@@ -209,10 +211,61 @@ class AutoLibrary(
         return e.copy(startIndex = e.tracks.indexOfFirst { it.id == trackId }.coerceAtLeast(0))
     }
 
-    /** "Play <query>" by voice: an artist → artist radio, an album → the album, else matching songs. */
-    suspend fun voice(query: String): Expanded? {
-        val q = norm(query)
-        if (query.isBlank() || q in SOMETHING) return radio("moment")
+    /**
+     * "Play <query>" by voice (Google Assistant in Android Auto or on the phone: "play Radiohead on Homebeat").
+     * [extras] are the search extras Assistant adds (MediaStore.EXTRA_MEDIA_FOCUS and the artist / album / title /
+     * genre / playlist it recognised). The server's voice matcher (POST /me/voice/command, dry run: it resolves
+     * only, plays nothing) picks the playlist, artist, album, song, mix, genre or vibe; the phone then plays it.
+     * Older servers or no match: the plain search below (an artist → artist radio, an album → the album, else
+     * matching songs). Nothing understood at all ("play some music") → the smart shuffle.
+     */
+    suspend fun voice(query: String, extras: Bundle? = null): Expanded? {
+        val phrase = voicePhrase(query, extras) ?: return radio("moment")
+        runCatching { withTimeout(timeoutMs) { serverVoice(phrase) } }.getOrNull()?.let { return it }
+        val text = query.ifBlank { phrase.removePrefix("play ") }
+        val q = norm(text)
+        if (q in SOMETHING) return radio("moment")
+        return localVoice(text, q)
+    }
+
+    /** What the server's voice matcher picked for [phrase], as something to play; null = no match / old server. */
+    private suspend fun serverVoice(phrase: String): Expanded? {
+        val r = api().voiceCommand(AppVoiceCommand(phrase, dryRun = true))
+        if (!r.ok || r.intent != "play") return null
+        val item = r.item ?: return null
+        val e = when (item.kind) {
+            "moment" -> radio("moment")
+            // A genre or a described vibe ("something chill"): a describe-a-vibe station.
+            "vibe", "genre" -> vibeRadio(item.title.removeSuffix(" radio"))
+            else -> {
+                val id = item.id ?: return null
+                when (item.kind) {
+                    "playlist", "album", "mix" -> contextTracks("${item.kind}:$id")
+                    "artist" -> radio("artist:$id", "${item.title} radio")
+                    "song" -> song(id, item.title)
+                    "radio" -> radio("${if (item.seed == null || item.seed == "song") "track" else item.seed}:$id", item.title)
+                    else -> null
+                }
+            }
+        }
+        return e?.takeIf { x -> x.tracks.isNotEmpty() }
+    }
+
+    /** One song, then a radio from it so the music doesn't stop after three minutes (as the server's voice does). */
+    private suspend fun song(id: String, title: String): Expanded? {
+        val a = api()
+        val first = runCatching { a.track(id) }.getOrNull() ?: return null
+        val rest = runCatching { a.startRadio(RadioRequest(RadioSeed("track", first.id))).tracks }.getOrDefault(emptyList())
+        return Expanded(listOf(first) + rest.filter { it.id != first.id }, 0, title, PlaySource.SEARCH)
+    }
+
+    private suspend fun vibeRadio(text: String): Expanded? {
+        if (text.isBlank()) return null
+        val q = runCatching { api().startRadio(RadioRequest(RadioSeed("vibe", text = text))) }.getOrNull() ?: return null
+        return Expanded(q.tracks, 0, q.name, PlaySource.MIX, radioQueueId = q.id)
+    }
+
+    private suspend fun localVoice(query: String, q: String): Expanded? {
         val r = runCatching { api().search(query, 20) }.getOrNull() ?: return null
         r.artists.firstOrNull { norm(it.name) == q }?.let { return radio("artist:${it.id}", "${it.name} radio") }
         r.albums.firstOrNull { norm(it.title) == q || norm("${it.title} ${it.artist}") == q }?.let { return contextTracks("album:${it.id}") }
@@ -297,6 +350,27 @@ class AutoLibrary(
         const val EMPTY_ID = "msg:empty"
         val STATIC_FOLDERS = setOf(FOR_YOU, CONTINUE, LIBRARY, PLAYLISTS, ALBUMS, ARTISTS, RADIO, DOWNLOADS)
         val RADIOS = listOf(MOMENT to "Play something for now", "radio:random" to "Your radio")
+        /**
+         * The sentence the server's voice parser understands for an Assistant search: the focus extras when
+         * Assistant sent them ("play the album OK Computer by Radiohead"), else "play <query>". Null = "just play
+         * something" (empty query: "Hey Google, play music on Homebeat").
+         */
+        fun voicePhrase(query: String, extras: Bundle?): String? {
+            fun x(key: String) = extras?.getString(key)?.trim()?.takeIf { it.isNotEmpty() }
+            val artist = x(MediaStore.EXTRA_MEDIA_ARTIST)
+            val by = artist?.let { " by $it" }.orEmpty()
+            when (extras?.getString(MediaStore.EXTRA_MEDIA_FOCUS)) {
+                MediaStore.Audio.Artists.ENTRY_CONTENT_TYPE -> artist?.let { return "play music by $it" }
+                MediaStore.Audio.Albums.ENTRY_CONTENT_TYPE -> x(MediaStore.EXTRA_MEDIA_ALBUM)?.let { return "play the album $it$by" }
+                MediaStore.Audio.Media.ENTRY_CONTENT_TYPE -> x(MediaStore.EXTRA_MEDIA_TITLE)?.let { return "play the song $it$by" }
+                MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE -> x(MediaStore.EXTRA_MEDIA_PLAYLIST)?.let { return "play the playlist $it" }
+                MediaStore.Audio.Genres.ENTRY_CONTENT_TYPE -> x(MediaStore.EXTRA_MEDIA_GENRE)?.let { return "play $it radio" }
+            }
+            val q = query.trim().replace(Regex("(?i)^play\\s+"), "").trim()
+            if (q.isEmpty() || norm(q) in SOMETHING) return null
+            return "play $q"
+        }
+
         /** Voice queries that mean "just play something" → the smart shuffle. */
         val SOMETHING = setOf("something", "some music", "music", "anything", "something for now", "something good")
 

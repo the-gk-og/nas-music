@@ -164,7 +164,11 @@ data class AppVoiceCommand(val text: String, val trackId: String? = null, val dr
 data class VoiceRef(val id: String, val name: String)
 
 @Serializable
-data class VoiceItem(val kind: String, val id: String? = null, val title: String)
+data class VoiceItem(
+    val kind: String, val id: String? = null, val title: String,
+    /** kind "radio": what [id] is (playlist | artist | album | song). */
+    val seed: String? = null,
+)
 
 @Serializable
 data class VoiceResult(

@@ -2,6 +2,7 @@ package org.homebeat.app.auto
 
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService.LibraryParams
@@ -19,11 +20,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.homebeat.app.data.api.Album
 import org.homebeat.app.data.api.AlbumDetail
+import org.homebeat.app.data.api.AppVoiceCommand
 import org.homebeat.app.data.api.HomebeatApi
+import org.homebeat.app.data.api.Playlist
 import org.homebeat.app.data.api.Queue
 import org.homebeat.app.data.api.SearchResult
 import org.homebeat.app.data.api.Track
+import org.homebeat.app.data.api.VoiceItem
+import org.homebeat.app.data.api.VoiceResult
 import org.homebeat.app.playback.ArtProvider
 import org.homebeat.app.playback.AutoLibrary
 import org.homebeat.app.playback.MediaItems
@@ -155,6 +161,83 @@ class AutoLibraryTest {
         lib.search("hey")
         assertEquals("expand", 0, lib.expand("play|search:hey|t1")!!.startIndex)
         assertEquals("search results are reused for paging and playing", 1, calls)
+    }
+
+    private fun extras(focus: String, vararg kv: Pair<String, String>) = Bundle().apply {
+        putString(MediaStore.EXTRA_MEDIA_FOCUS, focus)
+        kv.forEach { (k, v) -> putString(k, v) }
+    }
+
+    @Test fun `assistant searches become sentences the server's voice parser knows`() {
+        assertNull(AutoLibrary.voicePhrase("", null))
+        assertNull(AutoLibrary.voicePhrase("some music", null))
+        assertEquals("play radiohead", AutoLibrary.voicePhrase("Play radiohead", null))
+        assertEquals("play music by Radiohead", AutoLibrary.voicePhrase("radiohead",
+            extras(MediaStore.Audio.Artists.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_ARTIST to "Radiohead")))
+        assertEquals("play the album OK Computer by Radiohead", AutoLibrary.voicePhrase("ok computer",
+            extras(MediaStore.Audio.Albums.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_ALBUM to "OK Computer",
+                MediaStore.EXTRA_MEDIA_ARTIST to "Radiohead")))
+        assertEquals("play the song Creep", AutoLibrary.voicePhrase("creep",
+            extras(MediaStore.Audio.Media.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_TITLE to "Creep")))
+        assertEquals("play the playlist Gym", AutoLibrary.voicePhrase("gym",
+            extras(MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_PLAYLIST to "Gym")))
+        assertEquals("play jazz radio", AutoLibrary.voicePhrase("jazz",
+            extras(MediaStore.Audio.Genres.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_GENRE to "jazz")))
+        // Focus without the matching extra (or "anything"): the plain query.
+        assertEquals("play gym", AutoLibrary.voicePhrase("gym", extras("vnd.android.cursor.item/*")))
+        // A focused request with an empty query still names something.
+        assertEquals("play music by AJR", AutoLibrary.voicePhrase("",
+            extras(MediaStore.Audio.Artists.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_ARTIST to "AJR")))
+    }
+
+    @Test fun `voice search plays what the server's voice matcher picked, without the server playing it`() = runBlocking {
+        val sent = mutableListOf<AppVoiceCommand>()
+        val playlist = json.decodeFromString<Playlist>(
+            """{"id":"p1","name":"Gym","trackCount":2,"tracks":[{"id":"t1","title":"1"},{"id":"t2","title":"2"}]}""",
+        )
+        val lib = AutoLibrary({
+            api(mapOf(
+                "voiceCommand" to { a -> sent += a[0] as AppVoiceCommand
+                    VoiceResult(ok = true, intent = "play", speech = "Gym", item = VoiceItem("playlist", "p1", "Gym")) },
+                "playlist" to { _ -> playlist },
+            ))
+        })
+        val e = lib.voice("gym", extras(MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_PLAYLIST to "Gym"))!!
+        assertEquals(listOf("t1", "t2"), e.tracks.map { it.id })
+        assertEquals("Gym", e.queueName)
+        assertEquals(listOf(AppVoiceCommand("play the playlist Gym", dryRun = true)), sent)
+    }
+
+    @Test fun `voice search songs play first, then a radio from them`() = runBlocking {
+        val radio = json.decodeFromString<Queue>("""{"id":"q1","name":"Creep radio","tracks":[{"id":"s1","title":"Creep"},{"id":"r2","title":"2"}]}""")
+        val lib = AutoLibrary({
+            api(mapOf(
+                "voiceCommand" to { _ -> VoiceResult(ok = true, intent = "play", speech = "Creep", item = VoiceItem("song", "s1", "Creep")) },
+                "track" to { _ -> t("s1") },
+                "startRadio" to { _ -> radio },
+            ))
+        })
+        val e = lib.voice("creep")!!
+        assertEquals(listOf("s1", "r2"), e.tracks.map { it.id })
+        assertNull(e.radioQueueId)
+    }
+
+    @Test fun `voice search falls back to plain search on older servers or no match`() = runBlocking {
+        val album = json.decodeFromString<AlbumDetail>(
+            """{"id":"al9","title":"Second","artistId":"x","artist":"The Band","trackCount":1,"tracks":[{"id":"c1","title":"Closing"}]}""",
+        )
+        val search = SearchResult(albums = listOf(json.decodeFromString<Album>(
+            """{"id":"al9","title":"Second","artistId":"x","artist":"The Band","trackCount":1}""")))
+        // No voiceCommand answer: the proxy throws, like a server from before 0.9.1.
+        val lib = AutoLibrary({ api(mapOf("search" to { _ -> search }, "album" to { _ -> album })) })
+        assertEquals(listOf("c1"), lib.voice("second")!!.tracks.map { it.id })
+        val nope = AutoLibrary({
+            api(mapOf(
+                "voiceCommand" to { _ -> VoiceResult(ok = false, intent = "play", speech = "I couldn't find second.") },
+                "search" to { _ -> search }, "album" to { _ -> album },
+            ))
+        })
+        assertEquals(listOf("c1"), nope.voice("second")!!.tracks.map { it.id })
     }
 
     @Test fun `item lookups cover folders, radios and browse ids`() = runBlocking {
