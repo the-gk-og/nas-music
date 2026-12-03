@@ -30,29 +30,39 @@ def _cursor(at: str, ev_id: str) -> str:
 
 
 def history(conn: Conn, uid: str, limit: int = 50, cursor: str | None = None, skips: bool = False) -> dict:
+    """One page of plays, newest first. Rows for songs family mode hides are left out; the page keeps reading
+    further back until it has `limit` items (or history runs out), so a run of hidden songs never shows up as
+    an empty page that looks like the end."""
     types = ("play", "skip") if skips else ("play",)
-    where = f"e.user_id = ? AND e.type IN ({','.join('?' * len(types))})"
-    params: list = [uid, *types]
-    if cursor:
-        at, _, ev_id = cursor.partition("|")
-        where += " AND (e.at < ? OR (e.at = ? AND e.id < ?))"
-        params += [at, at, ev_id]
-    rows = conn.execute(
-        f"SELECT e.id, e.type, e.track_id, e.at, e.position_s, e.source, e.imported, d.name AS device_name, "
-        f"d.kind AS device_kind FROM events e LEFT JOIN devices d ON d.id = e.device_id WHERE {where} "
-        f"ORDER BY e.at DESC, e.id DESC LIMIT ?", (*params, limit + 1)).fetchall()
-    more = len(rows) > limit
-    rows = rows[:limit]
-    tracks = queries.tracks_by_ids(conn, uid, [r["track_id"] for r in rows], include_missing=True)
-    items = []
-    for r in rows:
-        t = tracks.get(r["track_id"])
-        if t is None:   # hidden by family mode
-            continue
-        items.append({"id": r["id"], "type": r["type"], "at": r["at"], "positionS": r["position_s"],
-                      "source": r["source"], "imported": r["imported"], "deviceName": r["device_name"],
-                      "deviceKind": r["device_kind"], "track": t})
-    return {"items": items, "next": _cursor(rows[-1]["at"], rows[-1]["id"]) if more and rows else None}
+    items: list[dict] = []
+    more = True
+    for _ in range(20):   # bounded: at most 20 * (limit + 1) rows read per request
+        where = f"e.user_id = ? AND e.type IN ({','.join('?' * len(types))})"
+        params: list = [uid, *types]
+        if cursor:
+            at, _sep, ev_id = cursor.partition("|")
+            where += " AND (e.at < ? OR (e.at = ? AND e.id < ?))"
+            params += [at, at, ev_id]
+        want = limit - len(items)
+        rows = conn.execute(
+            f"SELECT e.id, e.type, e.track_id, e.at, e.position_s, e.source, e.imported, d.name AS device_name, "
+            f"d.kind AS device_kind FROM events e LEFT JOIN devices d ON d.id = e.device_id WHERE {where} "
+            f"ORDER BY e.at DESC, e.id DESC LIMIT ?", (*params, want + 1)).fetchall()
+        more = len(rows) > want
+        rows = rows[:want]
+        if rows:
+            cursor = _cursor(rows[-1]["at"], rows[-1]["id"])
+        tracks = queries.tracks_by_ids(conn, uid, [r["track_id"] for r in rows], include_missing=True)
+        for r in rows:
+            t = tracks.get(r["track_id"])
+            if t is None:   # hidden by family mode
+                continue
+            items.append({"id": r["id"], "type": r["type"], "at": r["at"], "positionS": r["position_s"],
+                          "source": r["source"], "imported": r["imported"], "deviceName": r["device_name"],
+                          "deviceKind": r["device_kind"], "track": t})
+        if not more or len(items) >= limit:
+            break
+    return {"items": items, "next": cursor if more else None}
 
 
 def forget_play(conn: Conn, uid: str, event_id: str) -> bool:

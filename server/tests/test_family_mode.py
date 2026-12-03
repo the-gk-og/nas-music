@@ -352,3 +352,23 @@ def test_v5_to_v6_keeps_overrides(tmp_path):
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert list(tmp_path.glob("homebeat.db.v5-backup-*"))
     assert json.loads(conn.execute("SELECT value FROM tag_overrides WHERE track_id = 't2'").fetchone()[0]) == "clean"
+
+
+def test_history_skips_past_a_run_of_hidden_songs(bob, flagged):
+    """A page of listening history made only of songs family mode hides must not come back empty (that read as
+    the end of history): the server keeps reading back until it has something to show."""
+    import uuid
+    from datetime import UTC, datetime, timedelta
+
+    from homebeat.core import iso
+
+    conn, *_ = flagged
+    ids = track_ids(conn)
+    base = datetime.now(UTC) - timedelta(hours=1)
+    old = {"id": str(uuid.uuid4()), "type": "play", "trackId": ids["Song 2"], "at": iso(base)}
+    hidden = [{"id": str(uuid.uuid4()), "type": "play", "trackId": ids["Song 1"],
+               "at": iso(base + timedelta(minutes=i + 1))} for i in range(5)]
+    assert bob.post(f"{API}/events", json={"events": [old, *hidden]}).status_code == 200
+    bob.put(f"{API}/me/family", json={"enabled": True})
+    page = bob.get(f"{API}/me/history", params={"limit": 2}).json()
+    assert [i["id"] for i in page["items"]] == [old["id"]] and page["next"] is None
