@@ -56,23 +56,36 @@ def history(conn: Conn, uid: str, limit: int = 50, cursor: str | None = None, sk
 
 
 def forget_play(conn: Conn, uid: str, event_id: str) -> bool:
-    """Delete one play/skip event and recompute that track's counters. False if it isn't the user's."""
+    """Delete one play/skip event and take it off the counters. False if it isn't the user's.
+
+    Counters are decremented rather than recomputed from `events`: resolving duplicates merges a hidden copy's
+    play/skip counts into the kept track while its events keep the hidden copy's id, so a recount would wipe
+    those merged plays. A play of a hidden copy also comes off the kept track's merged counts."""
     conn.execute("BEGIN IMMEDIATE")
     try:
-        r = conn.execute("SELECT track_id FROM events WHERE id = ? AND user_id = ? AND type IN ('play','skip')",
-                         (event_id, uid)).fetchone()
+        r = conn.execute("SELECT track_id, type, at FROM events WHERE id = ? AND user_id = ? "
+                         "AND type IN ('play','skip')", (event_id, uid)).fetchone()
         if r is None:
             conn.execute("ROLLBACK")
             return False
-        tid = r[0]
+        tid, etype, at = r[0], r[1], r[2]
         conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
         conn.execute("DELETE FROM scrobble_queue WHERE user_id = ? AND event_id = ? AND status != 'sent'",
                      (uid, event_id))
-        plays, last, skips_n = conn.execute(
-            "SELECT SUM(type = 'play'), MAX(CASE WHEN type = 'play' THEN at END), SUM(type = 'skip') "
-            "FROM events WHERE user_id = ? AND track_id = ?", (uid, tid)).fetchone()
-        conn.execute("UPDATE user_tracks SET play_count = ?, last_played = ?, skip_count = ? "
-                     "WHERE user_id = ? AND track_id = ?", (plays or 0, last, skips_n or 0, uid, tid))
+        kept = conn.execute("SELECT kept_id FROM duplicate_hidden WHERE track_id = ?", (tid,)).fetchone()
+        for t in (tid, kept[0]) if kept and kept[0] != tid else (tid,):
+            if etype == "skip":
+                conn.execute("UPDATE user_tracks SET skip_count = MAX(skip_count - 1, 0) "
+                             "WHERE user_id = ? AND track_id = ?", (uid, t))
+                continue
+            conn.execute("UPDATE user_tracks SET play_count = MAX(play_count - 1, 0) "
+                         "WHERE user_id = ? AND track_id = ?", (uid, t))
+            # Last played only moves if this was it: the newest remaining play of this track or its hidden copies.
+            conn.execute(
+                "UPDATE user_tracks SET last_played = (SELECT MAX(e.at) FROM events e WHERE e.user_id = ? "
+                "AND e.type = 'play' AND (e.track_id = ? OR e.track_id IN "
+                "(SELECT track_id FROM duplicate_hidden WHERE kept_id = ?))) "
+                "WHERE user_id = ? AND track_id = ? AND last_played <= ?", (uid, t, t, uid, t, at))
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")

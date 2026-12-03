@@ -57,6 +57,28 @@ def test_history_paging_and_forget(client, bob, conn):
     assert _counts(conn, client.user_id, s2)[1] == 0
 
 
+def test_forget_keeps_counts_merged_from_a_hidden_duplicate(client, conn):
+    """Resolving duplicates moves a hidden copy's play counts onto the kept track but not its events: forgetting
+    one play must take off one play, not recount from events (which would drop the merged ones)."""
+    from homebeat.library import duplicates
+
+    t = track_ids(conn)
+    keep, dup = t["Song 1"], t["Song 2"]
+    base = datetime.now(UTC) - timedelta(hours=1)
+    d1, d2 = _ev(dup, at=base), _ev(dup, at=base + timedelta(minutes=1))
+    k1 = _ev(keep, at=base + timedelta(minutes=2))
+    client.post("/api/v1/events", json={"events": [d1, d2, k1]})
+    duplicates.resolve(conn, client.user_id, keep, [dup])
+    assert _counts(conn, client.user_id, keep)[0] == 3
+
+    assert client.delete(f"/api/v1/me/history/{k1['id']}").status_code == 204
+    plays, _s, last = _counts(conn, client.user_id, keep)
+    assert plays == 2 and last == d2["at"]          # newest remaining play is the hidden copy's
+    assert client.delete(f"/api/v1/me/history/{d2['id']}").status_code == 204
+    assert _counts(conn, client.user_id, keep)[:1] == (1,) and _counts(conn, client.user_id, dup)[0] == 1
+    assert _counts(conn, client.user_id, keep)[2] == d1["at"]
+
+
 def test_forget_drops_unsent_scrobble(client, conn):
     conn.execute("UPDATE tracks SET duration_s = 200")
     scrobble.connect_account(conn, client.user_id, "listenbrainz", "tok", "me")
