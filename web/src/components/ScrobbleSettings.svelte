@@ -144,6 +144,10 @@
           <div><div>Show "now playing"</div></div>
           <input type="checkbox" class="switch" checked={s.nowPlaying} onchange={(e) => act(() => session.api.putScrobble(s.service, { nowPlaying: e.currentTarget.checked }))} />
         </label>
+        <label class="sig inline">
+          <div><div>Send favourites as loves</div><div class="muted small">Starring a song loves it on {SERVICE_NAMES[s.service]}; un-starring takes it back.</div></div>
+          <input type="checkbox" class="switch" checked={!!s.syncLoves} onchange={(e) => act(() => session.api.putScrobble(s.service, { syncLoves: e.currentTarget.checked }))} />
+        </label>
         <div class="btns">
           {#if s.failed}<button class="btn" disabled={busy} onclick={() => act(() => session.api.retryScrobbles(), 'Retrying')}>Retry failed</button>{/if}
           {#if s.needsReauth && s.service === 'lastfm'}<button class="btn" disabled={busy} onclick={connectLfm}>Reconnect</button>{/if}

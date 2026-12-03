@@ -476,11 +476,14 @@ def start(conn: sqlite3.Connection, cfg, user_id: str | None, seed: dict, n: int
     params: dict | None = None
     if kind in AI_TYPES:
         title, key, params = _resolve_ai_seed(rec, seed, context, device_kind)
+        rec.allow_seasonal(text=(params or {}).get("text") or seed.get("text"))
         st = _load_steering(conn, user_id, key)
         picked, params = _ai_pick(rec, kind, params, st, set(), [], n, rng)
         anchors = picked[:5]
     else:
         title, anchors = _resolve_seed(rec, seed, rng)
+        if kind != "random":
+            rec.allow_seasonal(anchors, title)   # a Christmas song / album / playlist radio still plays Christmas
         key = _seed_station_key(seed)
         st = _load_steering(conn, user_id, key)
         vec = _unit(rec.lib.emb[anchors].mean(axis=0))
@@ -521,6 +524,9 @@ def more(conn: sqlite3.Connection, cfg, user_id: str | None, radio_id: str, excl
         return []
     _fast_model(rec)
     lib = rec.lib
+    if sess.seed_type != "random":
+        rec.allow_seasonal([lib.index[t] for t in sess.anchors if t in lib.index],
+                           f"{sess.title} {(sess.params or {}).get('text') or ''}")
     st = _load_steering(conn, user_id, sess.station_key)
     exclude = {lib.index[t] for t in set(sess.served) | set(exclude_ids or []) if t in lib.index}
     history = [lib.index[t] for t in sess.served[-8:] if t in lib.index]

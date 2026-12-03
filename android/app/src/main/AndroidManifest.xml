@@ -77,6 +77,21 @@
             </intent-filter>
         </activity>
 
+        <!-- "Hey Google, play Radiohead on Homebeat": Assistant's voice search (Android Auto uses the
+             media session; this is for the phone and for Assistant to know Homebeat takes searches). -->
+        <activity
+            android:name=".playback.VoiceSearchActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"

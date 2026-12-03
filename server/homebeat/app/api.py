@@ -63,6 +63,14 @@ def list_albums(artistId: str | None = None, sort: Literal["name", "year", "adde
     return queries.albums(conn, c.data_dir, artistId, sort, offset, limit, uid=me.user_id)
 
 
+@router.get("/library/random-albums")
+def random_albums(count: int = Query(1, ge=1, le=50), tracks: bool = False, me: Device = Depends(device),
+                  conn: Conn = Depends(db), c: AppContext = Depends(ctx)):
+    """Albums in random order: "Random album" (count=1) and "Shuffle albums" (tracks=true: each album with its
+    tracks, to play whole albums back to back)."""
+    return queries.random_albums(conn, me.user_id, c.data_dir, count, tracks)
+
+
 @router.get("/library/albums/{album_id}")
 def get_album(album_id: str, me: Device = Depends(device), conn: Conn = Depends(db), c: AppContext = Depends(ctx)):
     return queries.album(conn, me.user_id, album_id, c.data_dir) or _404()
@@ -421,8 +429,9 @@ def post_events(batch: events_mod.EventBatch, me: Device = Depends(device), conn
     res = events_mod.ingest(conn, batch.events, me.id, me.user_id, weather=c.weather)
     from homebeat.app import scrobble
 
-    if scrobble.enqueue(conn, me.user_id, [e.id for e in batch.events if e.type in ("play", "skip")]) \
-            and c.scrobbler is not None:
+    queued = scrobble.enqueue(conn, me.user_id, [e.id for e in batch.events if e.type in ("play", "skip")])
+    queued += scrobble.enqueue_loves(conn, me.user_id, [e.id for e in batch.events if e.type in ("star", "unstar")])
+    if queued and c.scrobbler is not None:
         c.scrobbler.kick()
     return res
 

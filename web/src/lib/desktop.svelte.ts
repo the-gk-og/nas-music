@@ -25,6 +25,23 @@ class Desktop {
     const [{ listen }, { invoke }] = await Promise.all([import('@tauri-apps/api/event'), import('@tauri-apps/api/core')]);
     this.invoke = invoke;
     await listen<string>('nm-control', (e) => {
+      // Tray and global media keys drive whatever is in the player: a loaded podcast / audiobook / station
+      // (one player for both, like the keyboard and lock-screen controls), else the music.
+      const sp = player.spoken?.active() ? player.spoken : null;
+      if (sp) {
+        switch (e.payload) {
+          case 'toggle':
+            return sp.playing() ? sp.pause() : sp.play();
+          case 'play':
+            return sp.play();
+          case 'pause':
+            return sp.pause();
+          case 'next':
+            return sp.next();
+          case 'prev':
+            return sp.prev();
+        }
+      }
       switch (e.payload) {
         case 'toggle':
           return player.toggle();

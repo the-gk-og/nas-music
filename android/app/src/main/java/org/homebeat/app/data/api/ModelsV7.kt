@@ -170,6 +170,8 @@ data class ScrobbleService(
     val failed: Int = 0,
     val sent: Int = 0,
     val ignored: Int = 0,
+    /** api 0.13: favourites are sent as loves. */
+    val syncLoves: Boolean = false,
 )
 
 @Serializable
@@ -194,7 +196,7 @@ data class ScrobbleStatus(
 )
 
 @Serializable
-data class ScrobbleSettingsBody(val enabled: Boolean? = null, val nowPlaying: Boolean? = null)
+data class ScrobbleSettingsBody(val enabled: Boolean? = null, val nowPlaying: Boolean? = null, val syncLoves: Boolean? = null)
 
 @Serializable
 data class ListenBrainzConnect(val token: String)

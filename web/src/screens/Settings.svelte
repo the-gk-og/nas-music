@@ -36,6 +36,20 @@
     }
     el.checked = !!autostart;
   }
+  /** 0.13.0 user setting `seasonal.filter` (synced; default on). */
+  let seasonal = $state(true);
+  $effect(() => {
+    session.api.getSettings().then((s) => (seasonal = s.settings['seasonal.filter'] !== false)).catch(() => {});
+  });
+  async function setSeasonal(el: HTMLInputElement) {
+    try {
+      await session.api.putSettings({ settings: { 'seasonal.filter': el.checked } });
+      seasonal = el.checked;
+    } catch (e) {
+      el.checked = seasonal;
+      ui.toast((e as Error).message);
+    }
+  }
   let summary = $state<DataSummary | null>(null);
   const day = (s?: string | null) => (s ? new Date(s).toLocaleDateString() : '—');
   $effect(() => {
@@ -344,6 +358,17 @@
     Plays, skips, favourites and ratings are always sent to your server. The signals below are off until you switch them on.
     They're only ever sent to this server — nowhere else — and help it build better mixes for you.
   </p>
+  <label class="sig">
+    <div>
+      <div>Christmas music only in December</div>
+      <div class="muted small">Outside December, mixes and radio leave out Christmas songs. A radio you start from a Christmas song or album still plays them.</div>
+    </div>
+    <input type="checkbox" class="switch" checked={seasonal} onchange={(e) => setSeasonal(e.currentTarget)} />
+  </label>
+  <div class="pad btns">
+    <button class="btn" onclick={() => ui.go('history')}>Listening history</button>
+    <button class="btn" onclick={() => ui.go('hidden')}>Hidden songs</button>
+  </div>
   <div class="pad"><button class="btn" disabled={allOn} onclick={() => player.setSignals(Object.fromEntries(WEB_SIGNALS.map((s) => [s.key, true])) as Record<SignalKey, boolean>)}>Turn everything on</button></div>
   {#each WEB_SIGNALS as s (s.key)}
     <label class="sig">

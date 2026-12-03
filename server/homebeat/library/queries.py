@@ -179,6 +179,20 @@ def album(conn: sqlite3.Connection, uid: str, album_id: str, data_dir: Path) -> 
     return d
 
 
+def random_albums(conn: sqlite3.Connection, uid: str, data_dir: Path, count: int, with_tracks: bool = False) -> list[dict]:
+    """`count` albums picked at random (family mode respected). `with_tracks` adds each album's tracks in
+    disc/track order, for "shuffle albums" (whole albums back to back, in random album order)."""
+    rows = conn.execute(album_select(fam(conn, uid)) + " ORDER BY RANDOM() LIMIT ?", (count,)).fetchall()
+    if not with_tracks:
+        return [album_dict(r, data_dir) for r in rows]
+    out = []
+    for r in rows:
+        a = album(conn, uid, r["id"], data_dir)
+        if a is not None and a["tracks"]:
+            out.append(a)
+    return out
+
+
 def album_art_info(conn: sqlite3.Connection, album_id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT id, art_path FROM albums WHERE id = ?", (album_id,)).fetchone()
 

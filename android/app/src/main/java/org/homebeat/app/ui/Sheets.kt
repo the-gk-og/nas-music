@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -82,6 +83,7 @@ import org.homebeat.app.AppContainer
 import org.homebeat.app.data.api.ApiUrls
 import org.homebeat.app.data.api.NameBody
 import org.homebeat.app.data.api.Playlist
+import org.homebeat.app.data.api.Track
 import org.homebeat.app.data.api.TrackIdsBody
 import org.homebeat.app.data.api.TrackInfo
 import org.homebeat.app.feedback.EventType
@@ -162,6 +164,12 @@ private fun SongMenuSheet(c: AppContainer, target: SongMenuTarget, onDismiss: ()
                 return@Column
             }
             MenuItem(Icons.AutoMirrored.Filled.QueueMusic, "Add to a queue") { close { ui.addToQueue = listOf(t) } }
+            val last = remember { LastPlaylist.get(c.context) }
+            if (last != null) {
+                MenuItem(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to ${last.name}") {
+                    close { c.scope.launch(kotlinx.coroutines.Dispatchers.Main) { addToLastPlaylist(c, ui, last, t) } }
+                }
+            }
             MenuItem(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlists") { close { ui.addToPlaylist = listOf(t) } }
             val dl by c.offline.downloads.collectAsStateWithLifecycle(emptyList())
             val row = dl.firstOrNull { it.trackId == t.id }
@@ -183,6 +191,15 @@ private fun SongMenuSheet(c: AppContainer, target: SongMenuTarget, onDismiss: ()
                         runCatching { c.api.moreLike(t.id) }
                             .onSuccess { mix -> c.player.play(mix.tracks.map { it.track }, 0, PlaySource.MORE_LIKE, "More like: ${t.title}", mix.id, mix.tracks.map { it.reason }) }
                             .onFailure { e -> ui.toast = ApiUrls.moreLikeError((e as? HttpException)?.code()) }
+                    }
+                }
+            }
+            if (!isCurrent) {
+                // Thumbs-down for any song (the current one has Thumbs up/down below, with its position).
+                MenuItem(Icons.Default.VisibilityOff, "Hide from mixes and radio") {
+                    close {
+                        c.events.record(EventType.THUMB_DOWN, t.id, context = c.contextCollector.snapshot())
+                        ui.toast = "Hidden from mixes and radio. Undo in Library, Hidden songs."
                     }
                 }
             }
@@ -213,6 +230,23 @@ private fun SongMenuSheet(c: AppContainer, target: SongMenuTarget, onDismiss: ()
             }
         }
     }
+}
+
+/** One tap "Add to <last playlist>": skips a song that's already there instead of asking. */
+private suspend fun addToLastPlaylist(c: AppContainer, ui: UiController, last: LastPlaylist.Entry, t: Track) {
+    val have = runCatching { c.api.playlist(last.id).tracks.map { it.id }.toSet() }
+    val gone = (have.exceptionOrNull() as? HttpException)?.code() in setOf(403, 404)
+    if (gone) {
+        LastPlaylist.clear(c.context)
+        ui.toast = "${last.name} is gone. Pick another playlist."
+        return
+    }
+    if (have.getOrNull()?.contains(t.id) == true) {
+        ui.toast = "Already in ${last.name}"
+        return
+    }
+    val ok = runCatching { c.api.addToPlaylist(last.id, TrackIdsBody(listOf(t.id))).isSuccessful }.getOrDefault(false)
+    ui.toast = if (ok) "Added to ${last.name}" else "Couldn't add to ${last.name}"
 }
 
 private fun recordThumb(c: AppContainer, now: org.homebeat.app.playback.NowPlaying, type: EventType) {
@@ -304,7 +338,10 @@ private fun AddToPlaylistDialog(c: AppContainer, trackIds: List<String>, onDismi
     var dup by remember { mutableStateOf<DuplicatePrompt?>(null) }
     fun send(id: String, name: String, ids: List<String>) = scope.launch {
         runCatching { c.api.addToPlaylist(id, TrackIdsBody(ids)) }
-            .onSuccess { ui.toast = if (ids.size == 1) "Added to $name" else "Added ${ids.size} songs to $name" }
+            .onSuccess {
+                LastPlaylist.set(c.context, id, name)
+                ui.toast = if (ids.size == 1) "Added to $name" else "Added ${ids.size} songs to $name"
+            }
             .onFailure { ui.toast = "Couldn't add to $name" }
         onDismiss()
     }

@@ -2144,6 +2144,39 @@ export class Player {
     else ui.undoable('Removed from favourites', () => (t.starred ? undefined : this.toggleStar(t)));
   }
 
+  // ================= hidden songs (0.13.0) =================
+
+  /** Thumbs-down: the song never comes up in mixes or radio again (until un-hidden). Skips it if it's playing. */
+  hideSong(t: Track) {
+    this.events.push({ id: uuid(), type: 'thumb_down', trackId: t.id, at: new Date().toISOString() });
+    void this.events.flush();
+    if (this.shown.track?.id === t.id) void this.next();
+    ui.undoable(`Hidden "${t.title}" from mixes and radio`, () => this.unhideSong(t));
+  }
+
+  unhideSong(t: Track) {
+    this.events.push({ id: uuid(), type: 'thumb_clear', trackId: t.id, at: new Date().toISOString() });
+    void this.events.flush();
+  }
+
+  // ================= album shuffle (0.13.0) =================
+
+  /** Whole albums back to back in random album order (each album in track order). */
+  async shuffleAlbums(count = 10) {
+    try {
+      const albums = await session.api.randomAlbums(count, true);
+      const tracks = albums.flatMap((a) => a.tracks ?? []).filter((t) => !t.familyHidden);
+      if (!tracks.length) {
+        ui.toast('No albums to shuffle yet');
+        return;
+      }
+      if (this.shuffle && !this.isRemote) this.toggleShuffle();   // keep each album in order
+      await this.playList(tracks, 0, 'Shuffle albums', { source: 'library', addedFrom: 'albums' });
+    } catch (e) {
+      ui.toast((e as Error).message);
+    }
+  }
+
   flushEvents() {
     return this.events.flush();
   }

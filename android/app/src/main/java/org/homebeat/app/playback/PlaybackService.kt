@@ -175,6 +175,7 @@ class PlaybackService : MediaLibraryService() {
                     .sortedWith(compareBy({ it.artist.lowercase() }, { it.album.lowercase() }, { it.discNo ?: 0 }, { it.trackNo ?: 0 }))
             },
             paired = { c.secureStore.config.value != null },
+            spoken = { c.spokenApi },
         )
 
         tracker = FeedbackTracker(player, c.events, c.contextCollector).also { it.attach() }
@@ -816,7 +817,7 @@ class PlaybackService : MediaLibraryService() {
             val e = when {
                 single == null -> null
                 SpokenMedia.isSpoken(single) -> null
-                single.mediaId.isEmpty() && query != null -> library.voice(query)
+                single.mediaId.isEmpty() && query != null -> library.voice(query, single.requestMetadata.extras)
                 else -> runCatching { library.expand(single.mediaId) }.getOrNull()
             }
             if (e != null && e.tracks.isNotEmpty()) {

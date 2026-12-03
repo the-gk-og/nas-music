@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -195,6 +196,8 @@ internal val smartLists = listOf(
     SmartList("most_played", "Most played", Icons.Default.LocalFireDepartment),
     SmartList("not_played", "Not played", Icons.Default.Block),
     SmartList("new", "New this week", Icons.Default.NewReleases),   // api 0.7: its own screen (NewMusicScreen)
+    SmartList("history", "Listening history", Icons.Default.History),   // api 0.13: HistoryScreen
+    SmartList("hidden", "Hidden songs", Icons.Default.VisibilityOff),   // api 0.13: HiddenSongsScreen
 )
 
 @Composable
@@ -261,6 +264,8 @@ fun PlaylistsScreen(c: AppContainer) {
 @Composable
 fun SmartListScreen(c: AppContainer, kind: String) {
     if (kind == "new") { NewMusicScreen(c); return }
+    if (kind == "history") { HistoryScreen(c); return }
+    if (kind == "hidden") { HiddenSongsScreen(c); return }
     val title = smartLists.firstOrNull { it.kind == kind }?.title ?: kind
     var tracks by remember { mutableStateOf<List<Track>?>(null) }
     var offline by remember { mutableStateOf(false) }

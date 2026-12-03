@@ -68,6 +68,9 @@ import type {
   SmartFields,
   SmartPlaylist,
   SmartPreview,
+  AlbumWithTracks,
+  HiddenTrack,
+  HistoryPage,
 } from '../types';
 import type { JamSettings, JamSnapshot } from '../jam';
 
@@ -380,7 +383,7 @@ export class ApiClient {
     this.put<{ id: string; aliases: string[]; isDefault: boolean }>(`/me/voice/devices/${encodeURIComponent(id)}`, b);
   // ---- v7 scrobbling ----
   scrobble = () => this.get<ScrobbleStatus>('/me/scrobble');
-  putScrobble = (service: ScrobbleServiceId, b: { enabled?: boolean; nowPlaying?: boolean }) =>
+  putScrobble = (service: ScrobbleServiceId, b: { enabled?: boolean; nowPlaying?: boolean; syncLoves?: boolean }) =>
     this.put<ScrobbleStatus>(`/me/scrobble/${service}`, b);
   disconnectScrobble = (service: ScrobbleServiceId) => this.del<ScrobbleStatus>(`/me/scrobble/${service}`);
   connectListenBrainz = (token: string) => this.post<ScrobbleStatus>('/me/scrobble/listenbrainz/connect', { token });
@@ -459,6 +462,13 @@ export class ApiClient {
     this.get<Work[]>('/library/works', { ...q, offset, limit });
   work = (id: string) => this.get<Work & { tracks: Track[] }>(`/library/works/${encodeURIComponent(id)}`);
   smartList = (kind: SmartListKind, offset = 0, limit = 500) => this.get<Track[]>(`/lists/${kind}`, { offset, limit });
+  /** 0.13.0 "Random album" (count 1) and "Shuffle albums" (tracks = true). */
+  randomAlbums = (count = 1, tracks = false) => this.get<AlbumWithTracks[]>('/library/random-albums', { count, tracks });
+  /** 0.13.0 listening history, newest first; pass the previous page's `next` as cursor. */
+  history = (cursor?: string | null, limit = 50) => this.get<HistoryPage>('/me/history', { limit, cursor: cursor ?? undefined });
+  forgetPlay = (eventId: string) => this.del<void>(`/me/history/${encodeURIComponent(eventId)}`);
+  hiddenTracks = () => this.get<{ tracks: HiddenTrack[] }>('/me/hidden');
+  unhide = (trackId: string) => this.del<void>(`/me/hidden/${encodeURIComponent(trackId)}`);
 
   // ---- AutoEq headphone profiles (server-side proxy, fetched on demand) ----
   autoEqSearch = (q: string, limit = 50) => this.get<{ total: number; results: AutoEqEntry[] }>('/eq/autoeq', { q, limit });

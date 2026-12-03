@@ -2,6 +2,7 @@ package org.homebeat.app.auto
 
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService.LibraryParams
@@ -19,11 +20,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.homebeat.app.data.api.Album
 import org.homebeat.app.data.api.AlbumDetail
+import org.homebeat.app.data.api.AppVoiceCommand
 import org.homebeat.app.data.api.HomebeatApi
+import org.homebeat.app.data.api.PodcastList
+import org.homebeat.app.data.api.EpisodeList
+import org.homebeat.app.data.api.SpokenApi
+import org.homebeat.app.data.api.PlaylistFolder
+import org.homebeat.app.data.api.Genre
+import org.homebeat.app.data.api.Playlist
 import org.homebeat.app.data.api.Queue
 import org.homebeat.app.data.api.SearchResult
 import org.homebeat.app.data.api.Track
+import org.homebeat.app.data.api.VoiceItem
+import org.homebeat.app.data.api.VoiceResult
 import org.homebeat.app.playback.ArtProvider
 import org.homebeat.app.playback.AutoLibrary
 import org.homebeat.app.playback.MediaItems
@@ -59,13 +70,16 @@ class AutoLibraryTest {
         val out = lib.onRoot("com.google.android.projection.gearhead", hints(4))
         assertEquals(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM, out.extras.getInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE))
         val auto = lib.children(AutoLibrary.ROOT, "com.google.android.projection.gearhead")
-        assertEquals(listOf("foryou", "library", "radio", "downloads"), auto.map { it.mediaId })
+        assertEquals(listOf("foryou", "library", "playlists", "podcasts"), auto.map { it.mediaId })
         assertTrue(auto.all { it.browsable() && !it.playable() })
 
         // A browser without a limit (Wear, AAOS media centre, tests) gets every section at the top.
         lib.onRoot("other", null)
         val flat = lib.children(AutoLibrary.ROOT, "other").map { it.mediaId }
-        assertEquals(listOf("foryou", "continue", "playlists", "albums", "artists", "radio", "downloads"), flat)
+        assertEquals(listOf("foryou", "continue", "library", "playlists", "albums", "artists", "radio", "podcasts", "downloads"), flat)
+        // Room for 6 but not all 9: the compact tabs plus Radio and Downloads.
+        assertEquals(listOf("foryou", "library", "playlists", "podcasts", "radio", "downloads"),
+            AutoLibrary.rootChildren(6).map { it.mediaId })
         assertEquals(2, AutoLibrary.rootChildren(2).size)
         assertTrue(lib.root().browsable())
     }
@@ -73,8 +87,10 @@ class AutoLibraryTest {
     @Test fun `library folder and albums use grid hints`() = runBlocking {
         val lib = AutoLibrary({ api(emptyMap()) })
         val kids = lib.children(AutoLibrary.LIBRARY)
-        assertEquals(listOf("playlists", "albums", "artists"), kids.map { it.mediaId })
-        assertEquals(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, kids[1].extra(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE))
+        assertEquals(listOf("list:favourites", "songs", "artists", "albums", "genres", "list:recently_added", "playlists", "downloads"),
+            kids.map { it.mediaId })
+        assertEquals(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, kids[3].extra(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE))
+        assertTrue(kids.all { it.browsable() })
     }
 
     @Test fun `for you starts with the smart shuffle, then queues, then mixes`() = runBlocking {
@@ -89,11 +105,67 @@ class AutoLibraryTest {
             ))
         })
         val items = lib.children(AutoLibrary.FOR_YOU)
-        assertEquals(listOf("radio:moment", "queue:q-new", "queue:q-old"), items.map { it.mediaId })
-        assertTrue(items.all { it.playable() })
-        assertEquals("Continue listening", items[1].extra(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE))
-        assertEquals("Song b · Artist", items[1].mediaMetadata.subtitle)
-        assertEquals(ArtProvider.uri(auth, "al2", 256), items[1].mediaMetadata.artworkUri)
+        assertEquals(listOf("radio:moment", "radio:random", "queue:q-new", "queue:q-old", "list:recently_played", "list:most_played"),
+            items.map { it.mediaId })
+        assertTrue(items.take(4).all { it.playable() })
+        assertTrue(items.drop(4).all { it.browsable() })
+        assertEquals("Continue listening", items[2].extra(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE))
+        assertEquals("Song b · Artist", items[2].mediaMetadata.subtitle)
+        assertEquals(ArtProvider.uri(auth, "al2", 256), items[2].mediaMetadata.artworkUri)
+    }
+
+    @Test fun `playlists tab shows folders, then the playlists outside any folder`() = runBlocking {
+        val lists = listOf(
+            Playlist("p1", "Gym", trackCount = 3), Playlist("p2", "Road", trackCount = 1, folderId = "f1"),
+            Playlist("p3", "Lost", folderId = "gone"),
+        )
+        val folders = listOf(PlaylistFolder("f1", "Trips", playlistCount = 1), PlaylistFolder("f2", "Old", parentId = "f1"))
+        val lib = AutoLibrary({ api(mapOf("playlists" to { _ -> lists }, "playlistFolders" to { _ -> folders })) })
+        assertEquals(listOf("pfolder:f1", "playlist:p1", "playlist:p3"), lib.children(AutoLibrary.PLAYLISTS).map { it.mediaId })
+        assertEquals(listOf("pfolder:f2", "playlist:p2"), lib.children("pfolder:f1").map { it.mediaId })
+        // Servers without folders: every playlist at the top.
+        val old = AutoLibrary({ api(mapOf("playlists" to { _ -> lists })) })
+        assertEquals(3, old.children(AutoLibrary.PLAYLISTS).size)
+    }
+
+    @Test fun `smart lists, genres and songs play as one queue`() = runBlocking {
+        val lib = AutoLibrary({
+            api(mapOf(
+                "smartList" to { a -> assertEquals("favourites", a[0]); listOf(t("l1"), t("l2")) },
+                "genres" to { _ -> listOf(Genre("Rock", 2), Genre("Empty", 0)) },
+                "genreTracks" to { a -> assertEquals("Rock", a[0]); listOf(t("g1")) },
+                "allTracks" to { _ -> listOf(t("s1"), t("s2")) },
+            ))
+        })
+        val liked = lib.children(AutoLibrary.LIKED)
+        assertEquals("play|list:favourites|l2", liked[1].mediaId)
+        val e = lib.expand(liked[1].mediaId)!!
+        assertEquals(listOf("l1", "l2"), e.tracks.map { it.id })
+        assertEquals("Liked songs", e.queueName)
+        assertEquals(1, e.startIndex)
+        assertEquals(listOf("genre:Rock"), lib.children(AutoLibrary.GENRES).map { it.mediaId })
+        assertEquals(listOf("play|genre:Rock|g1"), lib.children("genre:Rock").map { it.mediaId })
+        assertEquals(2, lib.children(AutoLibrary.SONGS).size)
+        assertEquals("Liked songs", lib.item(AutoLibrary.LIKED)?.mediaMetadata?.title)
+    }
+
+    @Test fun `podcasts tab lists new episodes, shows and audiobooks that resume where they stopped`() = runBlocking {
+        val spoken = Proxy.newProxyInstance(SpokenApi::class.java.classLoader, arrayOf(SpokenApi::class.java)) { _, m, _ ->
+            when (m.name) {
+                "inbox" -> json.decodeFromString<EpisodeList>("""{"episodes":[{"id":"e1","podcastId":"pc1","podcastTitle":"Show","title":"Ep 1"}]}""")
+                "podcasts" -> json.decodeFromString<PodcastList>("""{"podcasts":[{"id":"pc1","title":"Show"}]}""")
+                "episodes" -> json.decodeFromString<EpisodeList>("""{"episodes":[{"id":"e2","podcastId":"pc1","title":"Ep 2"}]}""")
+                else -> throw IOException("no ${m.name}")
+            }
+        } as SpokenApi
+        val lib = AutoLibrary({ api(emptyMap()) }, spoken = { spoken })
+        val items = lib.children(AutoLibrary.PODCASTS)
+        assertEquals(listOf("continue:episode:e1", "podcast:pc1"), items.map { it.mediaId })
+        assertEquals("episode" to "e1", AutoLibrary.parseContinueId(items[0].mediaId))
+        assertTrue(items[0].playable() && items[1].browsable())
+        assertEquals(listOf("continue:episode:e2"), lib.children("podcast:pc1").map { it.mediaId })
+        // No spoken API: a message row, not a crash.
+        assertEquals(AutoLibrary.OFFLINE_ID, AutoLibrary({ api(emptyMap()) }).children(AutoLibrary.PODCASTS).single().mediaId)
     }
 
     @Test fun `album children play the whole album from the tapped song`() = runBlocking {
@@ -155,6 +227,83 @@ class AutoLibraryTest {
         lib.search("hey")
         assertEquals("expand", 0, lib.expand("play|search:hey|t1")!!.startIndex)
         assertEquals("search results are reused for paging and playing", 1, calls)
+    }
+
+    private fun extras(focus: String, vararg kv: Pair<String, String>) = Bundle().apply {
+        putString(MediaStore.EXTRA_MEDIA_FOCUS, focus)
+        kv.forEach { (k, v) -> putString(k, v) }
+    }
+
+    @Test fun `assistant searches become sentences the server's voice parser knows`() {
+        assertNull(AutoLibrary.voicePhrase("", null))
+        assertNull(AutoLibrary.voicePhrase("some music", null))
+        assertEquals("play radiohead", AutoLibrary.voicePhrase("Play radiohead", null))
+        assertEquals("play music by Radiohead", AutoLibrary.voicePhrase("radiohead",
+            extras(MediaStore.Audio.Artists.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_ARTIST to "Radiohead")))
+        assertEquals("play the album OK Computer by Radiohead", AutoLibrary.voicePhrase("ok computer",
+            extras(MediaStore.Audio.Albums.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_ALBUM to "OK Computer",
+                MediaStore.EXTRA_MEDIA_ARTIST to "Radiohead")))
+        assertEquals("play the song Creep", AutoLibrary.voicePhrase("creep",
+            extras(MediaStore.Audio.Media.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_TITLE to "Creep")))
+        assertEquals("play the playlist Gym", AutoLibrary.voicePhrase("gym",
+            extras(MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_PLAYLIST to "Gym")))
+        assertEquals("play jazz radio", AutoLibrary.voicePhrase("jazz",
+            extras(MediaStore.Audio.Genres.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_GENRE to "jazz")))
+        // Focus without the matching extra (or "anything"): the plain query.
+        assertEquals("play gym", AutoLibrary.voicePhrase("gym", extras("vnd.android.cursor.item/*")))
+        // A focused request with an empty query still names something.
+        assertEquals("play music by AJR", AutoLibrary.voicePhrase("",
+            extras(MediaStore.Audio.Artists.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_ARTIST to "AJR")))
+    }
+
+    @Test fun `voice search plays what the server's voice matcher picked, without the server playing it`() = runBlocking {
+        val sent = mutableListOf<AppVoiceCommand>()
+        val playlist = json.decodeFromString<Playlist>(
+            """{"id":"p1","name":"Gym","trackCount":2,"tracks":[{"id":"t1","title":"1"},{"id":"t2","title":"2"}]}""",
+        )
+        val lib = AutoLibrary({
+            api(mapOf(
+                "voiceCommand" to { a -> sent += a[0] as AppVoiceCommand
+                    VoiceResult(ok = true, intent = "play", speech = "Gym", item = VoiceItem("playlist", "p1", "Gym")) },
+                "playlist" to { _ -> playlist },
+            ))
+        })
+        val e = lib.voice("gym", extras(MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE, MediaStore.EXTRA_MEDIA_PLAYLIST to "Gym"))!!
+        assertEquals(listOf("t1", "t2"), e.tracks.map { it.id })
+        assertEquals("Gym", e.queueName)
+        assertEquals(listOf(AppVoiceCommand("play the playlist Gym", dryRun = true)), sent)
+    }
+
+    @Test fun `voice search songs play first, then a radio from them`() = runBlocking {
+        val radio = json.decodeFromString<Queue>("""{"id":"q1","name":"Creep radio","tracks":[{"id":"s1","title":"Creep"},{"id":"r2","title":"2"}]}""")
+        val lib = AutoLibrary({
+            api(mapOf(
+                "voiceCommand" to { _ -> VoiceResult(ok = true, intent = "play", speech = "Creep", item = VoiceItem("song", "s1", "Creep")) },
+                "track" to { _ -> t("s1") },
+                "startRadio" to { _ -> radio },
+            ))
+        })
+        val e = lib.voice("creep")!!
+        assertEquals(listOf("s1", "r2"), e.tracks.map { it.id })
+        assertNull(e.radioQueueId)
+    }
+
+    @Test fun `voice search falls back to plain search on older servers or no match`() = runBlocking {
+        val album = json.decodeFromString<AlbumDetail>(
+            """{"id":"al9","title":"Second","artistId":"x","artist":"The Band","trackCount":1,"tracks":[{"id":"c1","title":"Closing"}]}""",
+        )
+        val search = SearchResult(albums = listOf(json.decodeFromString<Album>(
+            """{"id":"al9","title":"Second","artistId":"x","artist":"The Band","trackCount":1}""")))
+        // No voiceCommand answer: the proxy throws, like a server from before 0.9.1.
+        val lib = AutoLibrary({ api(mapOf("search" to { _ -> search }, "album" to { _ -> album })) })
+        assertEquals(listOf("c1"), lib.voice("second")!!.tracks.map { it.id })
+        val nope = AutoLibrary({
+            api(mapOf(
+                "voiceCommand" to { _ -> VoiceResult(ok = false, intent = "play", speech = "I couldn't find second.") },
+                "search" to { _ -> search }, "album" to { _ -> album },
+            ))
+        })
+        assertEquals(listOf("c1"), nope.voice("second")!!.tracks.map { it.id })
     }
 
     @Test fun `item lookups cover folders, radios and browse ids`() = runBlocking {

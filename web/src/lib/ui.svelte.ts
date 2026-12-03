@@ -39,6 +39,8 @@ const TAB_OF: Record<string, TabId> = {
   search: 'search',
   library: 'library',
   new: 'library',
+  history: 'library',
+  hidden: 'library',
   folders: 'library',
   album: 'library',
   artist: 'library',
